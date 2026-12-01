@@ -10,7 +10,8 @@ Compte 15 minutes, une seule fois. Fais-le depuis ton Mac.
 
 1. Crée un compte gratuit sur github.com.
 2. En haut à droite : + > New repository. Nom : familyflow. Coche "Public". Clique "Create repository".
-3. Sur la page du dépôt, clique "uploading an existing file".
+3. 
+
    Glisse TOUT le contenu du dossier familyflow (les fichiers et le dossier icons), puis "Commit changes".
 4. Onglet Settings > Pages (menu de gauche).
    Source : "Deploy from a branch". Branch : main, dossier / (root). Save.
