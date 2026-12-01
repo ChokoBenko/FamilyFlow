@@ -1,0 +1,1160 @@
+import * as E from './engine.js';
+import { Sync } from './sync.js';
+
+// ============ Stockage local ============
+
+const KEY = { state: 'ff-state', me: 'ff-me', season: 'ff-season', bring: 'ff-bring' };
+
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY.state));
+    if (s && s.version === 1) return s;
+  } catch { /* données illisibles : on repart des valeurs proposées */ }
+  return E.seed();
+}
+
+let state = loadState();
+const ui = {
+  tab: 'home',
+  week: E.startOfWeek(new Date()),
+  day: E.dayKey(new Date()),
+  tasksTab: 'suivi',
+  sheet: null,          // { type, ...données }
+  bilanWeek: 0,
+};
+
+const me = () => {
+  const id = localStorage.getItem(KEY.me);
+  return state.members.find((m) => m.id === id) || null;
+};
+const partner = () => state.members.find((m) => m.isAdult && m.id !== me()?.id) || null;
+const member = (id) => state.members.find((m) => m.id === id) || null;
+const label = (id) => {
+  const m = member(id);
+  if (!m) return 'À attribuer';
+  if (m.id === me()?.id) return 'Toi';
+  return m.relation || m.name;
+};
+const taskLabel = (t) => ((t.sharedIds || []).length ? 'Ensemble' : label(t.memberId));
+
+/** Enregistre, synchronise et redessine. */
+function commit() {
+  state.updatedAt = Date.now();
+  try {
+    localStorage.setItem(KEY.state, JSON.stringify(state));
+  } catch {
+    toast('Mémoire pleine : retire une photo de profil.');
+  }
+  Sync.schedulePush(state);
+  render();
+}
+
+/** Enregistre et synchronise sans redessiner (saisie au clavier en cours). */
+function commitSilent() {
+  state.updatedAt = Date.now();
+  localStorage.setItem(KEY.state, JSON.stringify(state));
+  Sync.schedulePush(state);
+}
+
+let pendingRender = false;
+function receiveRemote(remote, { replace = false } = {}) {
+  if (replace) {
+    state = remote;
+    if (!me()) ui.sheet = { type: 'whoami' };
+    toast('Foyer rejoint 🎉');
+  } else {
+    state = E.merge(state, remote);
+  }
+  localStorage.setItem(KEY.state, JSON.stringify(state));
+  // Ne pas redessiner pendant une saisie : on attend la fin
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { pendingRender = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => {
+  if (pendingRender) { pendingRender = false; setTimeout(render, 50); }
+});
+
+// ============ Petits outils d'affichage ============
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function toast(text) {
+  const t = h('div', { class: 'toast' }, text);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+const fr = (d, opts) => d.toLocaleDateString('fr-FR', opts);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const minutes = (n) => (n >= 60 ? `${Math.floor(n / 60)} h ${n % 60 ? E.pad(n % 60) : ''}`.trim() : `${n} min`);
+const timeInput = (m) => `${E.pad(Math.floor(m / 60))}:${E.pad(m % 60)}`;
+const fromTime = (s) => { const [a, b] = s.split(':').map(Number); return a * 60 + (b || 0); };
+const col = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#888888');
+const safePhoto = (p) => (typeof p === 'string' && p.startsWith('data:image/') ? p : null);
+
+function avatar(m, size = 34) {
+  if (!m) return h('div', { class: 'avatar', style: `width:${size}px;height:${size}px;background:var(--accent-soft)` }, '👫');
+  const photo = safePhoto(m.photo);
+  return h('div', {
+    class: 'avatar',
+    style: `width:${size}px;height:${size}px;font-size:${size * 0.55}px;background:${col(m.color)}33;${photo ? `box-shadow:0 0 0 2px ${col(m.color)}` : ''}`,
+  }, photo ? h('img', { src: photo, alt: '' }) : m.emoji);
+}
+
+// ============ Saison ============
+
+const SEASONS = {
+  spring: { name: 'Printemps', emoji: '🌸', tagline: 'Le grand ménage de printemps commence', accent: '#E26D9B',
+    sky: ['#A8E6FF', '#FDE2F3'], hills: ['#9ED99A', '#5DBB63'], sun: '#FFF3B0', parts: ['🌸', '🌸', '💮'], fall: 30, sway: 14 },
+  summer: { name: 'Été', emoji: '☀️', tagline: "Une maison légère pour profiter de l'été", accent: '#F39C12',
+    sky: ['#4FC3F7', '#FFE29A'], hills: ['#C5E17A', '#7CB342'], sun: '#FFD54F', parts: ['✨'], fall: 8, sway: 14 },
+  autumn: { name: 'Automne', emoji: '🍂', tagline: "Une maison douce pour les soirées d'automne", accent: '#D35400',
+    sky: ['#F7B267', '#F4845F', '#C8553D'], hills: ['#A0522D', '#6B3A2A'], sun: '#FFE0A3', parts: ['🍂', '🍁', '🍂'], fall: 30, sway: 28 },
+  winter: { name: 'Hiver', emoji: '❄️', tagline: 'Au chaud, chacun sa part', accent: '#3B82C4',
+    sky: ['#1E3C72', '#6A8FC7', '#DDE8F5'], hills: ['#E8F0FA', '#FFFFFF'], sun: '#F5F7FA', parts: ['❄️'], fall: 22, sway: 14 },
+};
+
+function seasonKey() {
+  const forced = localStorage.getItem(KEY.season);
+  if (forced && SEASONS[forced]) return forced;
+  const m = new Date().getMonth() + 1;
+  if (m >= 3 && m <= 5) return 'spring';
+  if (m >= 6 && m <= 8) return 'summer';
+  if (m >= 9 && m <= 11) return 'autumn';
+  return 'winter';
+}
+const season = () => SEASONS[seasonKey()];
+
+function applyTheme() {
+  const s = season();
+  document.documentElement.style.setProperty('--accent', s.accent);
+  document.documentElement.style.setProperty('--accent-soft', `${s.accent}22`);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', s.sky[0]);
+}
+
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function drawSeason(cv, s, t) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth;
+  const hgt = cv.clientHeight;
+  if (!w || !hgt) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sky = ctx.createLinearGradient(0, 0, 0, hgt);
+  s.sky.forEach((c, i) => sky.addColorStop(i / (s.sky.length - 1), c));
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, hgt);
+  // soleil ou lune
+  ctx.save();
+  ctx.shadowColor = s.sun;
+  ctx.shadowBlur = 40;
+  ctx.fillStyle = s.sun;
+  ctx.beginPath();
+  ctx.arc(w * 0.82, hgt * 0.28, 35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // collines
+  const hill = (level, phase, amp, color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, hgt);
+    for (let x = 0; x <= w; x += 4) ctx.lineTo(x, hgt * (1 - level) + Math.sin((x / w) * Math.PI * 2 + phase) * amp);
+    ctx.lineTo(w, hgt);
+    ctx.closePath();
+    ctx.fill();
+  };
+  hill(0.42, 0.6, 14, s.hills[0]);
+  hill(0.28, 2.2, 10, s.hills[1]);
+  // ce qui tombe
+  for (let i = 0; i < 22; i++) {
+    const seed = ((i * 7919) % 997) / 997;
+    const seed2 = ((i * 104729) % 991) / 991;
+    const travel = hgt + 40;
+    const speed = s.fall * (0.6 + seed2);
+    const y = ((t * speed + seed * travel) % travel) - 20;
+    const x = seed2 * w + Math.sin(t * 0.8 + i) * s.sway;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(((t * 40 * (seed - 0.5)) + i * 30) * Math.PI / 180);
+    ctx.globalAlpha = s === SEASONS.summer ? 0.5 + 0.5 * Math.sin(t * 2 + i) : 0.9;
+    ctx.font = `${12 + seed * 10}px serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(s.parts[i % s.parts.length], 0, 0);
+    ctx.restore();
+  }
+}
+
+function seasonLoop(ms) {
+  const t = reduceMotion ? 0 : ms / 1000;
+  document.querySelectorAll('canvas.season').forEach((cv) => drawSeason(cv, season(), t));
+  if (!reduceMotion) requestAnimationFrame(seasonLoop);
+}
+
+// ============ Feuilles (fenêtres du bas) ============
+
+function openSheet(sheet) { ui.sheet = sheet; render(); }
+function closeSheet() { ui.sheet = null; render(); }
+
+function sheetFrame(title, body, { done, doneLabel = 'OK' } = {}) {
+  return h('div', { class: 'overlay', onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
+    h('div', { class: 'sheet', id: 'sheet' },
+      h('div', { class: 'grabber' }),
+      h('div', { class: 'sheet-head' },
+        h('button', { onclick: closeSheet }, 'Fermer'),
+        h('div', { class: 'title3' }, title),
+        done ? h('button', { onclick: done, class: 'bold' }, doneLabel) : h('span', { style: 'width:50px' })),
+      body));
+}
+
+// ============ Accueil ============
+
+function renderHome() {
+  const now = new Date();
+  const key = E.dayKey(now);
+  E.planIfNeeded(state, E.startOfWeek(now)) && saveQuiet();
+  const tasks = E.tasksOn(state, key);
+  const done = tasks.filter((t) => t.done).length;
+  const m = me();
+  const p = partner();
+  const mine = tasks.filter((t) => !t.done && E.belongs(t, m?.id));
+  const solo = (id) => tasks.filter((t) => id && t.memberId === id);
+  const together = tasks.filter((t) => (t.sharedIds || []).length);
+  const orphans = tasks.filter((t) => !t.done && (t.conflict || E.isUnassigned(t))).length;
+  const s = season();
+
+  return h('div', { class: 'stack' },
+    // En-tête de saison
+    h('div', { class: 'hero' },
+      h('canvas', { class: 'season' }),
+      h('div', { class: 'veil' }),
+      h('div', { class: 'content' },
+        h('div', { style: 'flex:1;min-width:0' },
+          h('div', { class: 'date' }, fr(now, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase()),
+          h('div', { class: 'hello' }, `Bonjour ${m?.name || ''} ${s.emoji}`),
+          h('div', { class: 'small', style: 'opacity:.92' }, s.tagline)),
+        h('button', { class: 'glass-btn', 'aria-label': 'Bilan de la semaine', onclick: () => openSheet({ type: 'bilan' }) }, '👥'))),
+
+    // Votre journée
+    h('div', { class: 'card stack', style: 'gap:14px' },
+      h('div', { class: 'row' },
+        h('div', { class: 'title3' }, 'Votre journée'),
+        h('div', { class: 'spacer' }),
+        h('div', { class: 'muted' }, `${done} sur ${tasks.length} terminées`)),
+      h('div', { class: 'progress' }, h('div', { style: `width:${tasks.length ? (done / tasks.length) * 100 : 0}%` })),
+      h('div', { class: 'row' },
+        h('div', { style: 'flex:1' },
+          h('div', { class: 'small muted' }, "Ta part aujourd'hui"),
+          h('div', { class: 'title3' }, mine.length
+            ? `${mine.length} tâche${mine.length > 1 ? 's' : ''} · ${minutes(mine.reduce((n, t) => n + t.duration, 0))}`
+            : 'Rien pour toi, profite')),
+        h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
+      reliefBanner(m)),
+
+    menuCard(key),
+    notesCard(5),
+
+    taskSection('Mes tâches', m, solo(m?.id), "Rien pour toi aujourd'hui"),
+    p ? taskSection(`Tâches de ${p.name}`, p, solo(p.id), `Rien pour ${p.name} aujourd'hui`) : null,
+    together.length ? taskSection('Ensemble', null, together, '') : null,
+
+    h('button', { class: 'ghost-btn', onclick: () => { ui.tab = 'planning'; ui.day = key; ui.week = E.startOfWeek(now); render(); } },
+      '📋  Voir toute la journée'),
+    h('div', { class: 'card tight row' },
+      h('span', { style: 'font-size:20px' }, orphans ? '⚠️' : '✅'),
+      h('div', null, orphans ? `${orphans} tâche${orphans > 1 ? 's' : ''} sans responsable` : 'Toutes les tâches ont un responsable')));
+}
+
+let quietSave = false;
+function saveQuiet() {
+  // Planification automatique au chargement : on enregistre sans redessiner en boucle
+  if (quietSave) return;
+  quietSave = true;
+  queueMicrotask(() => { quietSave = false; state.updatedAt = Date.now(); localStorage.setItem(KEY.state, JSON.stringify(state)); Sync.schedulePush(state); });
+}
+
+function reliefBanner(m) {
+  if (!m?.relief || E.reliefLevel(m, new Date()) === null) return null;
+  const until = fr(E.parseDay(m.relief.until), { weekday: 'long', day: 'numeric' });
+  return h('div', { class: 'row small', style: 'background:var(--accent-soft);color:var(--accent);padding:12px;border-radius:14px' },
+    h('span', null, m.relief.level === 'pause' ? '🛌' : '🐢'),
+    h('span', { style: 'flex:1' }, `${m.relief.level === 'pause' ? 'Pause' : 'Semaine allégée'} jusqu'à ${until}`),
+    h('button', { class: 'bold', onclick: () => setRelief(null, 0) }, 'Arrêter'));
+}
+
+function setRelief(level, days) {
+  const m = me();
+  if (!m) return toast('Choisis d’abord à qui est cet appareil, dans Réglages.');
+  m.relief = level ? { level, until: E.dayKey(E.addDays(new Date(), days - 1)) } : null;
+  const ws = E.startOfWeek(new Date());
+  E.replan(state, ws);
+  if (level && m.relief.until >= E.dayKey(E.addDays(ws, 7)) && E.tasksInWeek(state, E.addDays(ws, 7)).length) {
+    E.replan(state, E.addDays(ws, 7));
+  }
+  ui.sheet = null;
+  commit();
+  toast(level ? 'Planning réorganisé' : 'Retour à la normale');
+}
+
+function taskSection(title, m, tasks, emptyText) {
+  const left = tasks.filter((t) => !t.done);
+  return h('div', null,
+    h('div', { class: 'section-head' },
+      avatar(m),
+      h('div', { class: 'title2', style: 'flex:1' }, title),
+      h('div', { class: 'small muted' }, `${tasks.length - left.length}/${tasks.length} · ${minutes(left.reduce((n, t) => n + t.duration, 0))}`)),
+    !tasks.length ? h('div', { class: 'empty' }, emptyText) : null,
+    tasks.length && !left.length ? h('div', { class: 'empty', style: 'color:var(--green);font-weight:700' }, '✓ Tout est fait') : null,
+    left.map((t) => taskRow(t, false)));
+}
+
+function taskRow(t, showPerson = true) {
+  const warn = t.conflict || E.isUnassigned(t);
+  return h('div', { class: `task${t.done ? ' done' : ''}` },
+    h('button', {
+      class: `check${t.done ? ' done' : ''}`,
+      'aria-label': t.done ? 'Décocher' : 'Cocher',
+      onclick: () => toggleTask(t.id),
+    }, t.done ? '✓' : ''),
+    h('div', { class: 'icon' }, t.icon),
+    h('button', { class: 'label', style: 'text-align:left', onclick: () => openSheet({ type: 'task', id: t.id }) },
+      h('div', { class: 'name' }, t.title),
+      showPerson || warn
+        ? h('div', { class: `sub${warn ? ' warn' : ''}` }, t.conflict ? `${taskLabel(t)}, journée chargée` : taskLabel(t))
+        : null),
+    t.title.toLowerCase().includes('liste de courses') && !t.done
+      ? h('button', { class: 'round-btn', style: 'width:38px;height:38px;font-size:17px', 'aria-label': 'Envoyer à Bring!', onclick: () => openSheet({ type: 'bring' }) }, '🛒')
+      : h('div', { class: 'dur' }, minutes(t.duration)));
+}
+
+function toggleTask(id) {
+  const t = state.planned[id];
+  if (!t) return;
+  t.done = !t.done;
+  t.doneAt = t.done ? new Date().toISOString() : null;
+  t.doneBy = t.done ? (me()?.id || null) : null;
+  if (navigator.vibrate) navigator.vibrate(10);
+  commit();
+}
+
+function menuCard(key) {
+  const lunch = state.meals[`${key}|lunch`];
+  const dinner = state.meals[`${key}|dinner`];
+  const line = (icon, title, text) => h('div', { class: 'row', style: 'margin-top:12px' },
+    h('div', { class: 'avatar', style: 'width:38px;height:38px;background:var(--accent-soft)' }, icon),
+    h('div', null, h('div', { class: 'small muted' }, title),
+      h('div', { class: 'title3', style: text ? '' : 'color:var(--muted)' }, text || 'Pas encore choisi')));
+  return h('button', { class: 'card', style: 'text-align:left;width:100%', onclick: () => openSheet({ type: 'menus', week: E.dayKey(E.startOfWeek(new Date())) }) },
+    h('div', { class: 'row' }, h('div', { class: 'title3', style: 'flex:1' }, 'Menu du jour'),
+      h('span', { class: 'muted' }, lunch || dinner ? 'Modifier ›' : 'Ajouter ›')),
+    lunch ? line('☀️', 'Midi', lunch) : null,
+    line('🌙', 'Dîner', dinner));
+}
+
+// ============ Notes ============
+
+function visibleNotes() {
+  const limit = Date.now() - 24 * 3600 * 1000;
+  return Object.values(state.notes)
+    .filter((n) => !n.done || new Date(n.doneAt).getTime() > limit)
+    .sort((a, b) => (a.done - b.done) || (a.due || '9999').localeCompare(b.due || '9999') || a.createdAt.localeCompare(b.createdAt));
+}
+
+function notesCard(limit) {
+  const notes = visibleNotes();
+  return h('div', null,
+    h('div', { class: 'section-head' },
+      h('div', { class: 'avatar', style: 'background:var(--accent-soft)' }, '📝'),
+      h('div', { class: 'title2', style: 'flex:1' }, 'Notes'),
+      h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'note', draft: { text: '', detail: '', target: 'anyone', due: '' } }) }, '+ Ajouter')),
+    !notes.length ? h('div', { class: 'empty' }, 'Une chose à faire hors de la liste ? Note-la ici.') : null,
+    notes.slice(0, limit).map(noteRow),
+    notes.length > limit ? h('button', { class: 'ghost-btn', onclick: () => { ui.tab = 'tasks'; ui.tasksTab = 'notes'; render(); } }, `Voir les ${notes.length} notes`) : null);
+}
+
+function noteRow(n) {
+  const todayKey = E.dayKey(new Date());
+  const late = !n.done && n.due && n.due < todayKey;
+  let dueText = null;
+  if (n.due) {
+    if (n.due === todayKey) dueText = "Aujourd'hui";
+    else if (n.due === E.dayKey(E.addDays(new Date(), 1))) dueText = 'Demain';
+    else if (late) dueText = 'En retard';
+    else dueText = cap(fr(E.parseDay(n.due), { weekday: 'long', day: 'numeric' }));
+  }
+  const who = n.shared ? 'Ensemble' : n.memberId ? label(n.memberId) : "N'importe qui";
+  return h('div', { class: `task${n.done ? ' done' : ''}`, style: 'align-items:flex-start' },
+    h('button', { class: `check${n.done ? ' done' : ''}`, onclick: () => toggleNote(n.id) }, n.done ? '✓' : ''),
+    h('div', { class: 'label' },
+      h('div', { class: 'name' }, n.text),
+      n.detail ? h('div', { class: 'sub' }, n.detail) : null,
+      h('div', { style: 'margin-top:6px' }, h('span', { class: 'tag' }, who), dueText ? h('span', { class: `tag${late ? ' late' : ''}` }, dueText) : null)),
+    h('button', { class: 'muted', 'aria-label': 'Supprimer', onclick: () => { if (confirm('Supprimer cette note ?')) deleteNote(n.id); } }, '✕'));
+}
+
+function toggleNote(id) {
+  const n = state.notes[id];
+  n.done = !n.done;
+  n.doneAt = n.done ? new Date().toISOString() : null;
+  n.doneBy = n.done ? (me()?.id || null) : null;
+  const old = Date.now() - 7 * 24 * 3600 * 1000;
+  for (const x of Object.values(state.notes)) {
+    if (x.done && new Date(x.doneAt).getTime() < old) { delete state.notes[x.id]; state.deletedNotes[x.id] = true; }
+  }
+  commit();
+}
+
+function deleteNote(id) {
+  delete state.notes[id];
+  state.deletedNotes[id] = true;
+  commit();
+}
+
+// ============ Planning ============
+
+function renderPlanning() {
+  const ws = ui.week;
+  E.planIfNeeded(state, ws) && saveQuiet();
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => E.addDays(ws, i));
+  if (!days.some((d) => E.dayKey(d) === ui.day)) ui.day = E.dayKey(ws);
+  const st = E.stats(state, ws).filter((x) => x.member.isAdult);
+  const max = Math.max(1, ...st.map((x) => x.minutes));
+
+  return h('div', { class: 'stack' },
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('div', { class: 'title1', style: 'flex:1' }, 'Planning'),
+      h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'menus', week: E.dayKey(ws) }) }, '🍴 Menus')),
+    h('div', { class: 'card tight row' },
+      h('button', { class: 'round-btn', onclick: () => { ui.week = E.addDays(ws, -7); render(); } }, '‹'),
+      h('div', { class: 'center', style: 'flex:1' },
+        h('div', { class: 'bold' }, `Semaine du ${fr(ws, { day: 'numeric', month: 'long' })}`),
+        h('div', { class: 'tiny muted' }, `Rotation : semaine ${E.rotationWeek(state, ws)}`)),
+      h('button', { class: 'round-btn', onclick: () => { ui.week = E.addDays(ws, 7); render(); } }, '›')),
+    h('div', { class: 'days' }, days.map((d, i) => {
+      const k = E.dayKey(d);
+      const left = E.tasksOn(state, k).filter((t) => !t.done).length;
+      return h('button', { class: `day${k === ui.day ? ' on' : ''}`, onclick: () => { ui.day = k; render(); } },
+        h('div', { class: 'tiny' }, E.DAYS[i]), h('div', { class: 'n' }, d.getDate()),
+        h('div', { class: 'dot', style: left ? '' : 'visibility:hidden' }));
+    })),
+    h('div', { class: 'card' },
+      h('div', { class: 'title3', style: 'margin-bottom:8px' }, 'Répartition de la semaine'),
+      st.map((x) => h('div', { style: 'margin-top:10px' },
+        h('div', { class: 'row' }, avatar(x.member, 28), h('div', { class: 'bold', style: 'flex:1' }, x.member.name),
+          h('div', { class: 'small muted' }, `${minutes(x.minutes)} · ${x.count} tâches`)),
+        h('div', { class: 'bar' }, h('div', { style: `width:${(x.minutes / max) * 100}%;background:${col(x.member.color)}` }))))),
+    dayDetail(ui.day),
+    h('button', { class: 'ghost-btn', onclick: () => { E.replan(state, ws); commit(); toast('Semaine réorganisée'); } }, '🪄  Réorganiser la semaine'));
+}
+
+function dayDetail(key) {
+  const tasks = E.tasksOn(state, key);
+  if (!tasks.length) return h('div', { class: 'empty center' }, '✨ Rien à faire ce jour-là');
+  const groups = [];
+  for (const m of state.members) {
+    const mine = tasks.filter((t) => t.memberId === m.id);
+    if (mine.length) groups.push([label(m.id), m, mine]);
+  }
+  const together = tasks.filter((t) => (t.sharedIds || []).length);
+  if (together.length) groups.push(['Ensemble', null, together]);
+  const orphans = tasks.filter(E.isUnassigned);
+  if (orphans.length) groups.push(['À attribuer', null, orphans]);
+  return h('div', { class: 'stack', style: 'gap:8px' },
+    h('div', { class: 'title3' }, cap(fr(E.parseDay(key), { weekday: 'long', day: 'numeric', month: 'long' }))),
+    groups.map(([title, m, list]) => h('div', null,
+      h('div', { class: 'section-head', style: 'margin-top:8px' }, avatar(m, 30), h('div', { class: 'bold', style: 'flex:1' }, title),
+        h('div', { class: 'small muted' }, minutes(list.reduce((n, t) => n + t.duration, 0)))),
+      list.map((t) => taskRow(t, false)))));
+}
+
+// ============ Tâches : suivi, notes, réglages ============
+
+function renderTasks() {
+  const seg = (k, text) => h('button', { class: ui.tasksTab === k ? 'on' : '', onclick: () => { ui.tasksTab = k; render(); } }, text);
+  let body;
+  if (ui.tasksTab === 'suivi') body = trackingView();
+  else if (ui.tasksTab === 'notes') body = notesCard(500);
+  else body = choreList();
+  return h('div', { class: 'stack' },
+    h('div', { class: 'title1', style: 'margin-top:8px' }, 'Tâches'),
+    h('div', { class: 'seg' }, seg('suivi', 'Suivi'), seg('notes', 'Notes'), seg('list', 'Réglages')),
+    body);
+}
+
+function trackingView() {
+  const items = E.tracking(state);
+  const colors = ['var(--green)', 'var(--orange)', 'var(--red)', 'var(--faint)'];
+  const count = (l) => items.filter((x) => x.level === l).length;
+  const tile = (n, text, color) => h('div', { class: 'card tight center', style: 'flex:1' },
+    h('div', { class: 'title1', style: `color:${color}` }, n), h('div', { class: 'tiny muted' }, text));
+  return h('div', { class: 'stack' },
+    h('div', { class: 'row' }, tile(count(0), 'À jour', 'var(--green)'), tile(count(1), 'Bientôt', 'var(--orange)'), tile(count(2), 'En retard', 'var(--red)')),
+    h('div', { class: 'card' }, items.map((x) => {
+      const since = x.daysSince === null ? 'Jamais faite' : x.daysSince === 0 ? "Faite aujourd'hui" : x.daysSince === 1 ? 'Faite hier' : `Il y a ${x.daysSince} jours`;
+      const fill = x.daysSince === null ? 1 : Math.min(x.daysSince / Math.max(x.interval, 1) / 2, 1);
+      const who = x.last?.memberId ? member(x.last.memberId)?.name : null;
+      return h('div', { class: 'list-row' },
+        h('div', { style: 'font-size:24px;width:32px;text-align:center' }, x.chore.icon),
+        h('div', { class: 'grow' },
+          h('div', { class: 'bold' }, x.chore.title),
+          h('div', { class: 'small', style: `color:${colors[x.level]}` }, since, who ? h('span', { class: 'muted' }, ` · ${who}`) : null),
+          h('div', { class: 'gauge' }, h('div', { style: `width:${fill * 100}%;background:${colors[x.level]}` }))),
+        h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'didit', choreId: x.chore.id }) }, 'Fait'));
+    })));
+}
+
+function choreList() {
+  return h('div', { class: 'stack' },
+    h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'chore', draft: newChore() }) }, '+ Nouvelle tâche'),
+    h('div', { class: 'card' }, state.chores.map((c) => h('button', {
+      class: 'list-row', style: `width:100%;text-align:left;${c.active ? '' : 'opacity:.45'}`,
+      onclick: () => openSheet({ type: 'chore', draft: structuredClone(c) }),
+    },
+    h('div', { style: 'font-size:24px;width:32px;text-align:center' }, c.icon),
+    h('div', { class: 'grow' },
+      h('div', { class: 'bold' }, c.title),
+      h('div', { class: 'small muted' }, `${E.frequencyText(c)} · ${c.duration} min`)),
+    h('div', { class: 'tiny muted' }, { fixed: 'Fixe', preferred: 'Préféré', auto: 'Auto', together: 'À deux' }[c.mode]),
+    h('span', { class: 'muted' }, '›')))));
+}
+
+function newChore() {
+  return {
+    id: E.uid(), title: '', icon: '🧹', duration: 20, effort: 1, freq: 'perWeek', times: 1, days: [],
+    weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0, peakMonths: [],
+    eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [], isNew: true,
+  };
+}
+
+// ============ Réglages ============
+
+function renderSettings() {
+  const m = me();
+  const adults = state.members.filter((x) => x.isAdult);
+  const recurring = state.commitments.filter((c) => !c.oneOffStart);
+  const oneOff = state.commitments.filter((c) => c.oneOffStart);
+  const syncInfo = Sync.status();
+  const card = (title, ...kids) => h('div', null, h('div', { class: 'small muted bold', style: 'margin:0 4px 8px;text-transform:uppercase' }, title), h('div', { class: 'card' }, kids));
+
+  return h('div', { class: 'stack' },
+    h('div', { class: 'title1', style: 'margin-top:8px' }, 'Réglages'),
+
+    Sync.userEmail() ? card('Compte',
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'small muted' }, 'Connecté avec'), h('div', { class: 'bold' }, Sync.userEmail())),
+        h('button', { class: 'pill-btn', onclick: () => { if (confirm('Se déconnecter de FamilyFlow sur cet iPhone ?')) Sync.signOut(); } }, 'Se déconnecter'))) : null,
+
+    card('Cet appareil',
+      h('div', { class: 'field' }, h('label', null, 'Cet iPhone est à'),
+        h('select', { onchange: (e) => { localStorage.setItem(KEY.me, e.target.value); render(); } },
+          h('option', { value: '' }, 'Choisir…'),
+          adults.map((a) => h('option', { value: a.id, selected: a.id === m?.id ? true : null }, a.name)))),
+      h('div', { class: 'small muted' }, 'Sur l’accueil, ses tâches s’affichent avec « Toi ».')),
+
+    card('Partage avec ' + (partner()?.name || 'l’autre adulte'), syncSection(syncInfo)),
+
+    card('Membres',
+      state.members.map((x) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'member', draft: structuredClone(x) }) },
+        avatar(x, 40), h('div', { class: 'grow' }, h('div', { class: 'bold' }, x.name), h('div', { class: 'small muted' }, x.isAdult ? 'Adulte' : 'Enfant')), h('span', { class: 'muted' }, '›'))),
+      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'member', draft: { id: E.uid(), name: '', emoji: '🙂', color: '#0984E3', isAdult: true, relation: '', photo: null, relief: null, isNew: true } }) }, '+ Ajouter un membre')),
+
+    card('Rotation de travail',
+      h('div', { class: 'field' }, h('label', null, 'Début d’une semaine 1 (un lundi)'),
+        h('input', { type: 'date', value: state.rotationAnchor, onchange: (e) => { if (e.target.value) { state.rotationAnchor = e.target.value; E.replan(state, E.startOfWeek(new Date())); commit(); } } })),
+      h('div', { class: 'small muted' }, `Cette semaine : semaine ${E.rotationWeek(state, new Date())} sur 3`)),
+
+    card('Horaires de travail',
+      recurring.map((c) => commitmentRow(c)),
+      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Travail', kind: 'work', memberIds: [], weekdays: [], start: 540, end: 1020, rotationWeeks: [], oneOffStart: null, oneOffEnd: null, isNew: true } }) }, '+ Ajouter un horaire'),
+      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Ils servent à répartir : qui travaille plus un jour reçoit moins de tâches ce jour-là.')),
+
+    card('Absences et vacances',
+      oneOff.map((c) => commitmentRow(c)),
+      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => { const k = E.dayKey(new Date()); openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Absent', kind: 'other', memberIds: [], weekdays: [], start: 0, end: 1440, rotationWeeks: [], oneOffStart: k, oneOffEnd: k, isNew: true } }); } }, '+ Ajouter une absence'),
+      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là. Vacances à la maison : le travail ne compte plus.')),
+
+    card('Apparence',
+      h('div', { class: 'field' }, h('label', null, 'Saison'),
+        h('select', { onchange: (e) => { if (e.target.value) localStorage.setItem(KEY.season, e.target.value); else localStorage.removeItem(KEY.season); applyTheme(); render(); } },
+          h('option', { value: '' }, 'Automatique'),
+          Object.entries(SEASONS).map(([k, s]) => h('option', { value: k, selected: localStorage.getItem(KEY.season) === k ? true : null }, `${s.emoji} ${s.name}`))))),
+
+    card('Bring!',
+      h('div', { class: 'field' }, h('label', null, 'Nom du raccourci'),
+        h('input', { value: localStorage.getItem(KEY.bring) || 'FamilyFlow vers Bring', onchange: (e) => localStorage.setItem(KEY.bring, e.target.value) })),
+      h('button', { class: 'ghost-btn', onclick: () => openSheet({ type: 'bringHelp' }) }, 'Comment créer le raccourci')),
+
+    card('Données',
+      h('button', { class: 'ghost-btn', onclick: exportData }, '⬇️  Exporter une sauvegarde'),
+      h('label', { class: 'ghost-btn', style: 'display:block;text-align:center;margin-top:8px' }, '⬆️  Importer une sauvegarde',
+        h('input', { type: 'file', accept: 'application/json', style: 'display:none', onchange: importData })),
+      h('button', { class: 'danger-btn', style: 'margin-top:8px', onclick: () => { if (confirm('Tout remettre à zéro sur cet iPhone ?')) { state = E.seed(); commit(); } } }, 'Remettre à zéro')),
+
+    h('div', { class: 'tiny muted center' }, 'FamilyFlow · web app'));
+}
+
+function commitmentRow(c) {
+  const who = c.memberIds.map((id) => member(id)?.name).filter(Boolean).join(', ') || 'Personne';
+  let when;
+  if (c.oneOffStart) {
+    const a = fr(E.parseDay(c.oneOffStart), { day: 'numeric', month: 'short' });
+    const b = fr(E.parseDay(c.oneOffEnd || c.oneOffStart), { day: 'numeric', month: 'short' });
+    when = a === b ? a : `${a} au ${b}`;
+  } else {
+    when = `${c.weekdays.slice().sort().map((i) => E.DAYS[i]).join(' ')} · ${timeInput(c.start).replace(':', 'h')} à ${timeInput(c.end).replace(':', 'h')}`;
+    if (c.rotationWeeks.length) when += ` (S${c.rotationWeeks.join(', S')})`;
+  }
+  return h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'commitment', draft: structuredClone(c) }) },
+    h('div', { style: 'font-size:22px' }, c.kind === 'holiday' ? '🏖️' : c.kind === 'work' ? '💼' : '📅'),
+    h('div', { class: 'grow' }, h('div', { class: 'bold' }, `${c.title} · ${who}`), h('div', { class: 'small muted' }, when)),
+    h('span', { class: 'muted' }, '›'));
+}
+
+function syncSection(info) {
+  if (!info.configured) {
+    return h('div', { class: 'small muted' }, 'La synchro n’est pas encore configurée. Suis la partie Firebase du guide, puis recharge la page.');
+  }
+  if (!info.code) {
+    return h('div', { class: 'stack', style: 'gap:10px' },
+      h('div', { class: 'small muted' }, 'Crée votre foyer sur cet iPhone, puis envoie le lien d’invitation à l’autre adulte.'),
+      h('button', { class: 'primary-btn', onclick: () => { Sync.createFamily(state); render(); } }, 'Créer notre foyer'),
+      h('button', { class: 'ghost-btn', onclick: () => { const c = prompt('Code du foyer'); if (c && !Sync.join(c.trim())) toast('Code invalide'); render(); } }, 'J’ai un code'));
+  }
+  const link = Sync.inviteLink();
+  return h('div', { class: 'stack', style: 'gap:10px' },
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'bold' }, info.label), h('div', { class: 'small muted' }, info.detail)), h('span', null, info.ok ? '🟢' : '🟠')),
+    h('button', { class: 'primary-btn', onclick: async () => {
+      if (navigator.share) { try { await navigator.share({ title: 'FamilyFlow', text: 'Rejoins notre foyer FamilyFlow :', url: link }); } catch { /* partage annulé */ } }
+      else { await navigator.clipboard.writeText(link); toast('Lien copié'); }
+    } }, `Inviter ${partner()?.name || 'l’autre adulte'}`),
+    h('div', { class: 'tiny muted' }, `Code du foyer : ${info.code}`),
+    h('button', { class: 'danger-btn', onclick: () => { if (confirm('Arrêter la synchro sur cet iPhone ?')) { Sync.leave(); render(); } } }, 'Quitter ce foyer'));
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `familyflow-${E.dayKey(new Date())}.json` });
+  a.click();
+}
+
+async function importData(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const s = JSON.parse(await file.text());
+    if (s.version !== 1) throw new Error();
+    state = s;
+    commit();
+    toast('Sauvegarde importée');
+  } catch {
+    toast('Fichier illisible');
+  }
+}
+
+// ============ Contenu des feuilles ============
+
+function renderSheet() {
+  const s = ui.sheet;
+  if (!s) return null;
+  switch (s.type) {
+    case 'task': return taskSheet(s);
+    case 'relief': return reliefSheet();
+    case 'note': return noteSheet(s);
+    case 'didit': return diditSheet(s);
+    case 'menus': return menusSheet(s);
+    case 'bring': return bringSheet(s);
+    case 'bringHelp': return bringHelpSheet();
+    case 'bilan': return bilanSheet(s);
+    case 'chore': return choreSheet(s);
+    case 'member': return memberSheet(s);
+    case 'commitment': return commitmentSheet(s);
+    case 'whoami': return whoamiSheet();
+    default: return null;
+  }
+}
+
+function taskSheet(s) {
+  const t = state.planned[s.id];
+  if (!t) return null;
+  const assign = (id) => {
+    if (id === 'both') { t.memberId = null; t.sharedIds = state.members.filter((m) => m.isAdult).map((m) => m.id); }
+    else { t.memberId = id; t.sharedIds = []; }
+    t.manual = true;
+    t.conflict = false;
+    ui.sheet = null;
+    commit();
+  };
+  return sheetFrame(t.title, h('div', { class: 'stack' },
+    h('div', { class: 'card center' }, h('div', { style: 'font-size:44px' }, t.icon),
+      h('div', { class: 'muted' }, `${cap(fr(E.parseDay(t.date), { weekday: 'long', day: 'numeric', month: 'long' }))} · ${minutes(t.duration)}`),
+      h('div', { class: 'bold', style: 'margin-top:4px' }, taskLabel(t))),
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'ATTRIBUER À'),
+      state.members.map((m) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => assign(m.id) },
+        avatar(m), h('div', { class: 'grow bold' }, m.name), t.memberId === m.id ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
+      h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => assign('both') },
+        avatar(null), h('div', { class: 'grow bold' }, 'Tous les deux'), (t.sharedIds || []).length ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
+    t.title.toLowerCase().includes('liste de courses')
+      ? h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'bring' }) }, '🛒  Envoyer à Bring!') : null,
+    h('button', { class: t.done ? 'ghost-btn' : 'primary-btn', onclick: () => { ui.sheet = null; toggleTask(t.id); } }, t.done ? 'Décocher' : '✓  C’est fait')));
+}
+
+function reliefSheet() {
+  const opt = (icon, text, sub, fn) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: fn },
+    h('div', { style: 'font-size:24px' }, icon), h('div', { class: 'grow' }, h('div', { class: 'bold' }, text), h('div', { class: 'small muted' }, sub)));
+  return sheetFrame('Semaine chargée', h('div', { class: 'stack' },
+    h('div', { class: 'card' },
+      opt('🐢', 'Alléger 3 jours', 'Environ moitié moins de tâches', () => setRelief('light', 3)),
+      opt('🐢', 'Alléger 7 jours', 'Environ moitié moins de tâches', () => setRelief('light', 7))),
+    h('div', { class: 'card' },
+      opt('🛌', "Pause aujourd'hui", 'Malade ou absent : aucune tâche', () => setRelief('pause', 1)),
+      opt('🛌', 'Pause 3 jours', 'Même les tâches fixes passent à l’autre', () => setRelief('pause', 3)),
+      opt('🛌', 'Pause 7 jours', 'Même les tâches fixes passent à l’autre', () => setRelief('pause', 7))),
+    me()?.relief ? h('button', { class: 'ghost-btn', onclick: () => setRelief(null, 0) }, 'Revenir à la normale') : null));
+}
+
+function noteSheet(s) {
+  const d = s.draft;
+  const p = partner();
+  const seg = (k, text) => h('button', { class: d.target === k ? 'on' : '', onclick: () => { d.target = k; render(); } }, text);
+  const save = () => {
+    if (!d.text.trim()) return toast('Écris ce qu’il faut faire');
+    const n = { id: E.uid(), text: d.text.trim(), detail: d.detail.trim(), authorId: me()?.id || null,
+      memberId: d.target === 'me' ? me()?.id || null : d.target === 'partner' ? p?.id || null : null,
+      shared: d.target === 'both', due: d.due || null, createdAt: new Date().toISOString(), done: false, doneAt: null, doneBy: null };
+    state.notes[n.id] = n;
+    ui.sheet = null;
+    commit();
+  };
+  return sheetFrame('Nouvelle note', h('div', null,
+    h('div', { class: 'field' }, h('label', null, 'Ce qu’il faut faire'),
+      h('input', { value: d.text, placeholder: 'Changer l’ampoule du couloir', oninput: (e) => { d.text = e.target.value; } })),
+    h('div', { class: 'field' }, h('label', null, 'Précision (facultatif)'),
+      h('textarea', { value: d.detail, placeholder: 'Ampoule E27 dans le placard', oninput: (e) => { d.detail = e.target.value; } })),
+    h('div', { class: 'field' }, h('label', null, 'Pour qui ?'),
+      h('div', { class: 'seg' }, seg('me', 'Moi'), seg('partner', p?.name || 'L’autre'), seg('both', 'À deux'), seg('anyone', 'Libre'))),
+    h('div', { class: 'field' }, h('label', null, 'Pour un jour précis (facultatif)'),
+      h('input', { type: 'date', value: d.due, min: E.dayKey(new Date()), onchange: (e) => { d.due = e.target.value; } })),
+    h('button', { class: 'primary-btn', onclick: save }, 'Ajouter la note')), { done: save, doneLabel: 'Ajouter' });
+}
+
+function diditSheet(s) {
+  const c = state.chores.find((x) => x.id === s.choreId);
+  const log = (memberId) => {
+    state.doneLogs[s.choreId] = { date: new Date().toISOString(), memberId };
+    const t = Object.values(state.planned).find((x) => x.choreId === s.choreId && !x.done && x.date === E.dayKey(new Date()));
+    if (t) { t.done = true; t.doneAt = new Date().toISOString(); t.doneBy = memberId; t.memberId = memberId; t.sharedIds = []; }
+    ui.sheet = null;
+    commit();
+    toast('C’est noté');
+  };
+  return sheetFrame(c?.title || 'Fait', h('div', { class: 'card' },
+    h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'QUI L’A FAIT ?'),
+    state.members.map((m) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => log(m.id) }, avatar(m), h('div', { class: 'grow bold' }, m.name)))));
+}
+
+function menusSheet(s) {
+  const ws = E.parseDay(s.week);
+  const recent = [...new Set(Object.entries(state.meals).sort((a, b) => b[0].localeCompare(a[0])).map(([, v]) => v))].slice(0, 30);
+  const setMeal = (key, value) => {
+    const v = value.trim();
+    if (v) state.meals[key] = v; else delete state.meals[key];
+    const limit = E.dayKey(E.addDays(new Date(), -90));
+    for (const k of Object.keys(state.meals)) if (k < limit) delete state.meals[k];
+    commitSilent();
+  };
+  return sheetFrame('Menus', h('div', { class: 'stack' },
+    h('datalist', { id: 'dishes' }, recent.map((d) => h('option', { value: d }))),
+    h('div', { class: 'card tight row' },
+      h('button', { class: 'round-btn', onclick: () => { s.week = E.dayKey(E.addDays(ws, -7)); render(); } }, '‹'),
+      h('div', { class: 'center bold', style: 'flex:1' }, `Semaine du ${fr(ws, { day: 'numeric', month: 'long' })}`),
+      h('button', { class: 'round-btn', onclick: () => { s.week = E.dayKey(E.addDays(ws, 7)); render(); } }, '›')),
+    [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const d = E.addDays(ws, i);
+      const k = E.dayKey(d);
+      const isToday = k === E.dayKey(new Date());
+      return h('div', { class: 'card tight' },
+        h('div', { class: 'bold', style: `margin-bottom:8px;${isToday ? 'color:var(--accent)' : ''}` }, cap(fr(d, { weekday: 'long', day: 'numeric' }))),
+        h('div', { class: 'row', style: 'margin-bottom:8px' }, h('span', null, '☀️'),
+          h('input', { list: 'dishes', placeholder: 'Midi (si repas à la maison)', value: state.meals[`${k}|lunch`] || '', onchange: (e) => setMeal(`${k}|lunch`, e.target.value) })),
+        h('div', { class: 'row' }, h('span', null, '🌙'),
+          h('input', { list: 'dishes', placeholder: 'Dîner', value: state.meals[`${k}|dinner`] || '', onchange: (e) => setMeal(`${k}|dinner`, e.target.value) })));
+    }),
+    h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'bring' }) }, '🛒  Envoyer des articles à Bring!')));
+}
+
+function bringSheet(s) {
+  s.text ??= '';
+  const ws = E.startOfWeek(new Date());
+  const week = [];
+  for (let i = 0; i < 7; i++) {
+    const k = E.dayKey(E.addDays(ws, i));
+    for (const kind of ['lunch', 'dinner']) if (state.meals[`${k}|${kind}`]) week.push(`${E.DAYS[i]} ${kind === 'lunch' ? 'midi' : 'soir'} : ${state.meals[`${k}|${kind}`]}`);
+  }
+  const items = () => s.text.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
+  const send = () => {
+    const list = items();
+    if (!list.length) return toast('Ajoute au moins un article');
+    const name = localStorage.getItem(KEY.bring) || 'FamilyFlow vers Bring';
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${encodeURIComponent(list.join('\n'))}`;
+    ui.sheet = null;
+    render();
+    window.location.href = url;
+  };
+  return sheetFrame('Envoyer à Bring!', h('div', null,
+    week.length ? h('div', { class: 'card tight', style: 'margin-bottom:14px' }, h('div', { class: 'small muted bold' }, 'MENUS DE LA SEMAINE'), week.map((w) => h('div', { class: 'small', style: 'margin-top:4px' }, w))) : null,
+    h('div', { class: 'field' }, h('label', null, 'À acheter'),
+      h('textarea', { value: s.text, placeholder: 'Lait, œufs, tomates…', oninput: (e) => { s.text = e.target.value; } })),
+    h('div', { class: 'small muted', style: 'margin-bottom:14px' }, 'Un article par ligne ou séparés par des virgules.'),
+    h('button', { class: 'primary-btn', onclick: send }, 'Envoyer')), { done: send, doneLabel: 'Envoyer' });
+}
+
+function bringHelpSheet() {
+  const name = localStorage.getItem(KEY.bring) || 'FamilyFlow vers Bring';
+  const steps = [
+    `Ouvre l’app Raccourcis, touche + et nomme le raccourci « ${name} ».`,
+    'Ajoute l’action « Diviser le texte », réglée sur « Nouvelles lignes ». Elle prend l’entrée du raccourci.',
+    'Ajoute « Répéter avec chaque élément ».',
+    'Dans la boucle, ajoute l’action Bring! « Ajouter à la liste », avec « Élément répété » comme article.',
+    'Dans les réglages du raccourci, active « Recevoir du texte ».',
+  ];
+  return sheetFrame('Raccourci Bring!', h('div', { class: 'card' },
+    steps.map((t, i) => h('div', { class: 'list-row', style: 'align-items:flex-start' },
+      h('div', { class: 'avatar', style: 'width:28px;height:28px;font-size:14px;background:var(--accent);color:#fff;font-weight:800' }, i + 1),
+      h('div', { class: 'grow' }, t)))));
+}
+
+function bilanSheet(s) {
+  const ws = E.addDays(E.startOfWeek(new Date()), s.week ? -7 : 0);
+  const st = E.stats(state, ws);
+  const adults = st.filter((x) => x.member.isAdult);
+  const total = Math.max(1, adults.reduce((n, x) => n + x.minutes, 0));
+  const seg = (v, text) => h('button', { class: (s.week || 0) === v ? 'on' : '', onclick: () => { s.week = v; render(); } }, text);
+  return sheetFrame('Bilan', h('div', { class: 'stack' },
+    h('div', { class: 'seg' }, seg(0, 'Cette semaine'), seg(1, 'Semaine dernière')),
+    h('div', { class: 'card' },
+      h('div', { class: 'title3' }, 'Part de chacun'),
+      h('div', { style: 'display:flex;height:18px;border-radius:10px;overflow:hidden;margin:14px 0' },
+        adults.map((x) => h('div', { style: `width:${(x.minutes / total) * 100}%;background:${col(x.member.color)}` }))),
+      adults.map((x) => h('div', { class: 'list-row' }, avatar(x.member, 30), h('div', { class: 'grow bold' }, x.member.name),
+        h('div', null, `${Math.round((x.minutes / total) * 100)} % · ${minutes(x.minutes)}`)))),
+    h('div', { class: 'card' },
+      h('div', { class: 'title3' }, 'Tâches validées'),
+      st.filter((x) => x.count).map((x) => h('div', { style: 'margin-top:12px' },
+        h('div', { class: 'row' }, avatar(x.member, 28), h('div', { class: 'grow bold' }, x.member.name), h('div', { class: 'muted' }, `${x.doneCount} / ${x.count}`)),
+        h('div', { class: 'bar' }, h('div', { style: `width:${(x.doneCount / x.count) * 100}%;background:${col(x.member.color)}` })))))));
+}
+
+function chips(items, isOn, toggle) {
+  return h('div', null, items.map(([value, text]) => h('button', { class: `chip${isOn(value) ? ' on' : ''}`, onclick: () => toggle(value) }, text)));
+}
+
+function choreSheet(s) {
+  const d = s.draft;
+  const toggleIn = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
+  const rerender = () => render();
+  const dayChips = chips(E.DAYS.map((t, i) => [i, t]), (i) => d.days.includes(i), (i) => { d.days = toggleIn(d.days, i); rerender(); });
+  const seg = (k, text) => h('button', { class: d.mode === k ? 'on' : '', onclick: () => { d.mode = k; rerender(); } }, text);
+  const roomPresets = ['Pièce à vivre', 'Bureau', 'Chambre', 'Chambre des filles', 'Cuisine', 'Salle de bain', 'Entrée', 'Couloir'];
+  const rooms = [...new Set([...roomPresets, ...d.rooms])];
+  const save = () => {
+    if (!d.title.trim()) return toast('Donne un nom à la tâche');
+    const { isNew, ...clean } = d;
+    clean.title = clean.title.trim();
+    clean.duration = Math.max(5, Number(clean.duration) || 5);
+    const i = state.chores.findIndex((c) => c.id === clean.id);
+    if (i >= 0) state.chores[i] = clean; else state.chores.push(clean);
+    E.replan(state, E.startOfWeek(new Date()));
+    ui.sheet = null;
+    commit();
+    toast('Planning mis à jour');
+  };
+  const remove = () => {
+    if (!confirm('Supprimer cette tâche de la liste ?')) return;
+    state.chores = state.chores.filter((c) => c.id !== d.id).map((c) => (c.afterId === d.id ? { ...c, afterId: null, freq: c.freq === 'sameAsAfter' ? 'perWeek' : c.freq } : c));
+    E.replan(state, E.startOfWeek(new Date()));
+    ui.sheet = null;
+    commit();
+  };
+  const freqLabels = { daily: 'Chaque jour', perWeek: 'X fois par semaine', days: 'Jours précis', everyNWeeks: 'Toutes les N semaines', monthly: 'Tous les N mois', sameAsAfter: 'Enchaînée (mêmes jours qu’une autre)' };
+  const modeHelp = {
+    fixed: 'Toujours la même personne. Jamais transférée, sauf en cas de pause.',
+    preferred: 'Cette personne passe en priorité. Si sa journée est trop chargée, la tâche va à l’autre.',
+    auto: 'Le moteur choisit selon le temps libre et la charge de chacun.',
+    together: 'Pour vous deux, à faire ensemble. Elle compte dans la part de chacun.',
+  };
+
+  return sheetFrame(d.isNew ? 'Nouvelle tâche' : 'Modifier', h('div', null,
+    h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('input', { value: d.icon, style: 'width:64px;text-align:center;font-size:24px', maxlength: 4, oninput: (e) => { d.icon = e.target.value; } }),
+      h('input', { value: d.title, placeholder: 'Nom de la tâche', oninput: (e) => { d.title = e.target.value; } })),
+    h('div', { class: 'switch' }, h('span', null, 'Active'), h('input', { type: 'checkbox', checked: d.active, onchange: (e) => { d.active = e.target.checked; } })),
+
+    h('div', { class: 'field' }, h('label', null, 'Rythme'),
+      h('select', { onchange: (e) => { d.freq = e.target.value; rerender(); } },
+        Object.entries(freqLabels).map(([k, t]) => h('option', { value: k, selected: d.freq === k ? true : null }, t)))),
+    d.freq === 'perWeek' ? h('div', { class: 'field' }, h('label', null, 'Fois par semaine'),
+      h('input', { type: 'number', min: 1, max: 7, value: d.times, onchange: (e) => { d.times = Math.min(7, Math.max(1, Number(e.target.value) || 1)); } })) : null,
+    d.freq === 'everyNWeeks' ? h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Toutes les'), h('input', { type: 'number', min: 2, max: 8, value: d.weekInterval, onchange: (e) => { d.weekInterval = Math.max(2, Number(e.target.value) || 2); } })),
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Décalage (sem.)'), h('input', { type: 'number', min: 0, max: 7, value: d.weekOffset, onchange: (e) => { d.weekOffset = Math.max(0, Number(e.target.value) || 0); } }))) : null,
+    d.freq === 'monthly' ? h('div', null,
+      h('div', { class: 'field' }, h('label', null, 'Tous les N mois'), h('input', { type: 'number', min: 1, max: 12, value: d.monthInterval, onchange: (e) => { d.monthInterval = Math.max(1, Number(e.target.value) || 1); } })),
+      h('div', { class: 'field' }, h('label', null, 'Mois renforcés : 2 fois dans le mois'),
+        chips(E.MONTHS.map((t, i) => [i + 1, t]), (m) => d.peakMonths.includes(m), (m) => { d.peakMonths = toggleIn(d.peakMonths, m); rerender(); }))) : null,
+    ['days', 'everyNWeeks', 'monthly'].includes(d.freq) ? h('div', { class: 'field' }, h('label', null, d.freq === 'monthly' ? 'Le 1er… du mois' : 'Jours'), dayChips) : null,
+    h('div', { class: 'field' }, h('label', null, d.freq === 'sameAsAfter' ? 'Les mêmes jours que' : 'Après la tâche (même jour)'),
+      h('select', { onchange: (e) => { d.afterId = e.target.value || null; rerender(); } },
+        h('option', { value: '' }, 'Aucune'),
+        state.chores.filter((c) => c.id !== d.id).map((c) => h('option', { value: c.id, selected: d.afterId === c.id ? true : null }, `${c.icon} ${c.title}`)))),
+    d.afterId ? h('div', { class: 'switch' }, h('span', null, 'Même personne, dans la foulée'), h('input', { type: 'checkbox', checked: d.samePerson, onchange: (e) => { d.samePerson = e.target.checked; } })) : null,
+
+    h('div', { class: 'row', style: 'margin:6px 0 14px' },
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Durée (min)'), h('input', { type: 'number', min: 5, step: 5, value: d.duration, onchange: (e) => { d.duration = Number(e.target.value) || 5; } })),
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Effort'),
+        h('select', { onchange: (e) => { d.effort = Number(e.target.value); } },
+          [[1, 'Léger'], [2, 'Moyen'], [3, 'Costaud']].map(([v, t]) => h('option', { value: v, selected: d.effort === v ? true : null }, t))))),
+
+    h('div', { class: 'field' }, h('label', null, 'Pièces (une par passage, à tour de rôle)'),
+      chips(rooms.map((r) => [r, r]), (r) => d.rooms.includes(r), (r) => { d.rooms = toggleIn(d.rooms, r); rerender(); }),
+      h('input', { placeholder: 'Autre pièce, puis Entrée', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { d.rooms = [...new Set([...d.rooms, e.target.value.trim()])]; rerender(); } } })),
+
+    h('div', { class: 'field' }, h('label', null, 'Attribution'),
+      h('div', { class: 'seg' }, seg('fixed', 'Fixe'), seg('preferred', 'Préféré'), seg('auto', 'Auto'), seg('together', 'À deux')),
+      h('div', { class: 'small muted' }, modeHelp[d.mode])),
+    d.mode === 'fixed' || d.mode === 'preferred' ? h('div', { class: 'field' }, h('label', null, d.mode === 'fixed' ? 'Responsable' : 'Personne préférée'),
+      h('select', { onchange: (e) => { d.ownerId = e.target.value || null; } },
+        h('option', { value: '' }, 'Choisir…'),
+        state.members.map((m) => h('option', { value: m.id, selected: d.ownerId === m.id ? true : null }, m.name)))) : null,
+    h('div', { class: 'field' }, h('label', null, 'Qui peut la faire ? (vide = les adultes)'),
+      chips(state.members.map((m) => [m.id, `${m.emoji} ${m.name}`]), (id) => d.eligible.includes(id), (id) => { d.eligible = toggleIn(d.eligible, id); rerender(); })),
+
+    h('button', { class: 'primary-btn', onclick: save }, 'Enregistrer'),
+    d.isNew ? null : h('button', { class: 'danger-btn', style: 'margin-top:10px', onclick: remove }, 'Supprimer la tâche')), { done: save, doneLabel: 'Enregistrer' });
+}
+
+function memberSheet(s) {
+  const d = s.draft;
+  const colors = ['#6C5CE7', '#FD79A8', '#FF9F68', '#00B894', '#0984E3', '#E17055', '#00CEC9', '#A29BFE'];
+  const save = () => {
+    if (!d.name.trim()) return toast('Donne un prénom');
+    const { isNew, ...clean } = d;
+    clean.name = clean.name.trim();
+    const i = state.members.findIndex((m) => m.id === clean.id);
+    if (i >= 0) state.members[i] = clean; else state.members.push(clean);
+    ui.sheet = null;
+    commit();
+  };
+  const remove = () => {
+    if (!confirm(`Retirer ${d.name} ?`)) return;
+    state.members = state.members.filter((m) => m.id !== d.id);
+    E.replan(state, E.startOfWeek(new Date()));
+    ui.sheet = null;
+    commit();
+  };
+  const pickPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    d.photo = await resizeImage(file, 240);
+    render();
+  };
+  return sheetFrame(d.isNew ? 'Nouveau membre' : d.name, h('div', null,
+    h('div', { class: 'center', style: 'margin-bottom:16px' },
+      h('label', { style: 'display:inline-block;cursor:pointer' }, avatar(d, 110),
+        h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: pickPhoto })),
+      h('div', { class: 'small muted', style: 'margin-top:6px' }, d.photo ? '' : 'Touche le rond pour ajouter une photo'),
+      d.photo ? h('button', { class: 'small', style: 'color:var(--red);margin-top:6px', onclick: () => { d.photo = null; render(); } }, 'Retirer la photo') : null),
+    h('div', { class: 'field' }, h('label', null, 'Prénom'), h('input', { value: d.name, oninput: (e) => { d.name = e.target.value; } })),
+    h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('div', { class: 'field', style: 'width:90px;margin:0' }, h('label', null, 'Emoji'), h('input', { value: d.emoji, maxlength: 4, style: 'text-align:center', oninput: (e) => { d.emoji = e.target.value; } })),
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Affiché comme'), h('input', { value: d.relation || '', placeholder: 'Ta compagne', oninput: (e) => { d.relation = e.target.value; } }))),
+    h('div', { class: 'field' }, h('label', null, 'Couleur'),
+      h('div', { class: 'row', style: 'flex-wrap:wrap' }, colors.map((c) => h('button', {
+        style: `width:34px;height:34px;border-radius:50%;background:${c};${d.color === c ? 'box-shadow:0 0 0 3px var(--bg),0 0 0 5px ' + c : ''}`,
+        'aria-label': c, onclick: () => { d.color = c; render(); },
+      })))),
+    h('div', { class: 'switch' }, h('span', null, 'Adulte'), h('input', { type: 'checkbox', checked: d.isAdult, onchange: (e) => { d.isAdult = e.target.checked; } })),
+    h('button', { class: 'primary-btn', style: 'margin-top:14px', onclick: save }, 'Enregistrer'),
+    d.isNew ? null : h('button', { class: 'danger-btn', style: 'margin-top:10px', onclick: remove }, 'Retirer ce membre')), { done: save, doneLabel: 'Enregistrer' });
+}
+
+function commitmentSheet(s) {
+  const d = s.draft;
+  const toggleIn = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
+  const save = () => {
+    const { isNew, ...clean } = d;
+    const i = state.commitments.findIndex((c) => c.id === clean.id);
+    if (i >= 0) state.commitments[i] = clean; else state.commitments.push(clean);
+    E.replan(state, E.startOfWeek(new Date()));
+    ui.sheet = null;
+    commit();
+    toast('Planning mis à jour');
+  };
+  const remove = () => {
+    state.commitments = state.commitments.filter((c) => c.id !== d.id);
+    E.replan(state, E.startOfWeek(new Date()));
+    ui.sheet = null;
+    commit();
+  };
+  return sheetFrame(d.oneOffStart ? 'Absence' : 'Horaire', h('div', null,
+    h('div', { class: 'field' }, h('label', null, 'Nom'), h('input', { value: d.title, oninput: (e) => { d.title = e.target.value; } })),
+    d.oneOffStart ? h('div', { class: 'field' }, h('label', null, 'Type'),
+      h('select', { onchange: (e) => { d.kind = e.target.value; } },
+        h('option', { value: 'other', selected: d.kind !== 'holiday' ? true : null }, 'Absent (aucune tâche)'),
+        h('option', { value: 'holiday', selected: d.kind === 'holiday' ? true : null }, 'Vacances à la maison'))) : null,
+    h('div', { class: 'field' }, h('label', null, 'Qui ?'),
+      chips(state.members.map((m) => [m.id, `${m.emoji} ${m.name}`]), (id) => d.memberIds.includes(id), (id) => { d.memberIds = toggleIn(d.memberIds, id); render(); })),
+    d.oneOffStart ? h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Du'), h('input', { type: 'date', value: d.oneOffStart, onchange: (e) => { d.oneOffStart = e.target.value; } })),
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Au'), h('input', { type: 'date', value: d.oneOffEnd, onchange: (e) => { d.oneOffEnd = e.target.value; } })))
+      : h('div', null,
+        h('div', { class: 'field' }, h('label', null, 'Jours'), chips(E.DAYS.map((t, i) => [i, t]), (i) => d.weekdays.includes(i), (i) => { d.weekdays = toggleIn(d.weekdays, i); render(); })),
+        h('div', { class: 'row', style: 'margin-bottom:14px' },
+          h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Début'), h('input', { type: 'time', value: timeInput(d.start), onchange: (e) => { d.start = fromTime(e.target.value); } })),
+          h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Fin'), h('input', { type: 'time', value: timeInput(d.end), onchange: (e) => { d.end = fromTime(e.target.value); } }))),
+        h('div', { class: 'field' }, h('label', null, 'Semaines de rotation (aucune = toutes)'),
+          chips([[1, 'S1'], [2, 'S2'], [3, 'S3']], (w) => d.rotationWeeks.includes(w), (w) => { d.rotationWeeks = toggleIn(d.rotationWeeks, w); render(); }))),
+    h('button', { class: 'primary-btn', onclick: save }, 'Enregistrer'),
+    d.isNew ? null : h('button', { class: 'danger-btn', style: 'margin-top:10px', onclick: remove }, 'Supprimer')), { done: save, doneLabel: 'Enregistrer' });
+}
+
+function whoamiSheet() {
+  return sheetFrame('Bienvenue 👋', h('div', { class: 'stack' },
+    h('div', { class: 'muted center' }, 'À qui est cet iPhone ? Tes tâches s’afficheront avec « Toi ».'),
+    h('div', { class: 'card' }, state.members.filter((m) => m.isAdult).map((m) => h('button', {
+      class: 'list-row', style: 'width:100%;text-align:left',
+      onclick: () => { localStorage.setItem(KEY.me, m.id); ui.sheet = null; render(); },
+    }, avatar(m, 40), h('div', { class: 'grow bold' }, m.name))))));
+}
+
+function resizeImage(file, size) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const scale = size / Math.min(img.width, img.height);
+      const w = img.width * scale; const hh = img.height * scale;
+      c.getContext('2d').drawImage(img, (size - w) / 2, (size - hh) / 2, w, hh);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = () => resolve(null);
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ============ Écran de connexion ============
+
+ui.login = { email: localStorage.getItem('ff-email') || '', password: '', error: '', busy: false, info: '' };
+
+function splash() {
+  return h('div', { class: 'app', style: 'display:grid;place-items:center;min-height:100vh' },
+    h('div', { class: 'center' }, h('img', { src: 'icons/icon-192.png', alt: '', style: 'width:84px;height:84px;border-radius:20px' }),
+      h('div', { class: 'muted', style: 'margin-top:12px' }, 'Chargement…')));
+}
+
+function loginScreen() {
+  const L = ui.login;
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (!L.email || !L.password) { L.error = 'Remplis l’identifiant et le mot de passe.'; return render(); }
+    L.busy = true; L.error = ''; render();
+    try {
+      await Sync.signIn(L.email, L.password);
+      localStorage.setItem('ff-email', L.email.trim());
+      L.password = '';
+    } catch (err) {
+      L.error = err.message;
+    }
+    L.busy = false;
+    render();
+  };
+  const forgot = async () => {
+    if (!L.email) { L.error = 'Écris d’abord ton identifiant (e-mail).'; return render(); }
+    try { await Sync.resetPassword(L.email); L.info = 'Un e-mail pour changer le mot de passe vient d’être envoyé.'; L.error = ''; }
+    catch { L.error = 'Envoi impossible. Vérifie l’identifiant.'; }
+    render();
+  };
+  return h('div', { class: 'app', style: 'min-height:100vh;display:flex;flex-direction:column;justify-content:center' },
+    h('div', { class: 'center', style: 'margin-bottom:24px' },
+      h('img', { src: 'icons/icon-192.png', alt: '', style: 'width:96px;height:96px;border-radius:22px;box-shadow:var(--shadow)' }),
+      h('div', { class: 'title1', style: 'margin-top:14px' }, 'FamilyFlow'),
+      h('div', { class: 'muted' }, 'Les tâches de la maison, à deux.')),
+    h('form', { class: 'card', onsubmit: submit },
+      h('div', { class: 'field' }, h('label', { for: 'ff-id' }, 'Identifiant'),
+        h('input', { id: 'ff-id', type: 'email', autocomplete: 'username', autocapitalize: 'none', placeholder: 'ton@email.fr', value: L.email, oninput: (e) => { L.email = e.target.value; } })),
+      h('div', { class: 'field' }, h('label', { for: 'ff-pw' }, 'Mot de passe'),
+        h('input', { id: 'ff-pw', type: 'password', autocomplete: 'current-password', value: L.password, oninput: (e) => { L.password = e.target.value; } })),
+      L.error ? h('div', { class: 'small', style: 'color:var(--red);margin-bottom:12px' }, L.error) : null,
+      L.info ? h('div', { class: 'small', style: 'color:var(--green);margin-bottom:12px' }, L.info) : null,
+      h('button', { class: 'primary-btn', type: 'submit', disabled: L.busy ? true : null }, L.busy ? 'Connexion…' : 'Se connecter'),
+      h('button', { type: 'button', class: 'small muted', style: 'width:100%;margin-top:14px', onclick: forgot }, 'Mot de passe oublié')));
+}
+
+// ============ Rendu général ============
+
+const TABS = [['home', '🏠', 'Accueil'], ['planning', '📅', 'Planning'], ['tasks', '✅', 'Tâches'], ['settings', '⚙️', 'Réglages']];
+
+function render() {
+  const root = document.getElementById('root');
+  const auth = Sync.authState();
+  if (auth === 'loading') { root.replaceChildren(splash()); return; }
+  if (auth === 'signedOut') { root.replaceChildren(loginScreen()); return; }
+  const sheetScroll = document.getElementById('sheet')?.scrollTop || 0;
+  const pageScroll = window.scrollY;
+  let screen;
+  if (ui.tab === 'planning') screen = renderPlanning();
+  else if (ui.tab === 'tasks') screen = renderTasks();
+  else if (ui.tab === 'settings') screen = renderSettings();
+  else screen = renderHome();
+  root.replaceChildren(
+    h('main', { class: 'app' }, screen),
+    h('nav', { class: 'tabbar' }, TABS.map(([k, icon, text]) => h('button', {
+      class: ui.tab === k ? 'on' : '',
+      onclick: () => { ui.tab = k; ui.sheet = null; render(); window.scrollTo(0, 0); },
+    }, h('span', { class: 'ic' }, icon), text))),
+    renderSheet() || '');
+  window.scrollTo(0, pageScroll);
+  const sh = document.getElementById('sheet');
+  if (sh) sh.scrollTop = sheetScroll;
+}
+
+// ============ Démarrage ============
+
+applyTheme();
+const params = new URLSearchParams(location.search);
+const invited = params.get('foyer');
+if (invited) {
+  Sync.join(invited);
+  history.replaceState(null, '', location.pathname);
+}
+if (!me()) ui.sheet = { type: 'whoami' };
+Sync.start(receiveRemote, () => state, render);
+render();
+requestAnimationFrame(seasonLoop);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    E.planIfNeeded(state, E.startOfWeek(new Date())) && saveQuiet();
+    render();
+  }
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

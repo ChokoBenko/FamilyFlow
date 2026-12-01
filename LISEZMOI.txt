@@ -1,0 +1,86 @@
+FAMILYFLOW : LA WEB APP GRATUITE
+
+Ce dossier contient toute l'app. Deux services gratuits la font vivre :
+- GitHub Pages met la page en ligne, avec une adresse du type https://ton-pseudo.github.io/familyflow
+- Firebase (Google) synchronise vos deux iPhone.
+Compte 15 minutes, une seule fois. Fais-le depuis ton Mac.
+
+
+ÉTAPE 1 : METTRE L'APP EN LIGNE (GITHUB PAGES)
+
+1. Crée un compte gratuit sur github.com.
+2. En haut à droite : + > New repository. Nom : familyflow. Coche "Public". Clique "Create repository".
+3. Sur la page du dépôt, clique "uploading an existing file".
+   Glisse TOUT le contenu du dossier familyflow (les fichiers et le dossier icons), puis "Commit changes".
+4. Onglet Settings > Pages (menu de gauche).
+   Source : "Deploy from a branch". Branch : main, dossier / (root). Save.
+5. Attends 1 à 2 minutes. L'adresse apparaît en haut de la page Pages :
+   https://ton-pseudo.github.io/familyflow/
+   Ouvre-la : l'app marche déjà, sur un seul iPhone pour l'instant.
+
+
+ÉTAPE 2 : ACTIVER LA SYNCHRO (FIREBASE)
+
+1. Va sur console.firebase.google.com, connecte-toi avec un compte Google, "Créer un projet".
+   Nom : familyflow. Tu peux désactiver Google Analytics.
+2. Sur l'accueil du projet, clique l'icône Web </>. Surnom : familyflow. Ne coche pas Hosting. "Enregistrer".
+   Firebase affiche un bloc "const firebaseConfig = { apiKey: ..., authDomain: ..., ... }".
+3. Ouvre config.js (sur GitHub : clique dessus, puis le crayon pour modifier) et remplace chaque valeur
+   par celle de Firebase : apiKey, authDomain, projectId, storageBucket, messagingSenderId, appId.
+   Garde les guillemets. Puis "Commit changes".
+4. Dans Firebase, menu Créer > Authentication > Commencer > onglet "Sign-in method" :
+   active "Adresse e-mail/Mot de passe" (laisse "Lien par e-mail" désactivé). Enregistre.
+5. Onglet "Users" > "Ajouter un utilisateur" : crée ton compte (ton e-mail + un mot de passe),
+   puis celui de Florence. Ce seront vos identifiants pour entrer dans l'app.
+   Personne d'autre ne peut créer de compte : l'app n'a pas de bouton d'inscription.
+   Onglet "Paramètres" > "Domaines autorisés" > Ajouter un domaine : ton-pseudo.github.io
+6. Menu Créer > Firestore Database > Créer une base de données.
+   Emplacement : eur3 (Europe). Mode : production. Créer.
+7. Onglet "Règles" de Firestore : efface tout, colle le contenu du fichier firestore.rules,
+   remplace les deux adresses d'exemple par vos deux e-mails, puis "Publier".
+   Ainsi, même avec le code du foyer, un autre compte ne peut rien lire.
+
+C'est fini. L'offre gratuite de Firebase couvre très largement l'usage d'une famille.
+
+
+ÉTAPE 3 : INSTALLER SUR TON IPHONE
+
+1. Ouvre l'adresse GitHub Pages dans Safari.
+2. Bouton Partager > "Sur l'écran d'accueil" > Ajouter.
+3. Ouvre FamilyFlow depuis l'écran d'accueil, entre ton identifiant et ton mot de passe,
+   puis choisis ton prénom. L'app reste connectée : pas besoin de retaper le mot de passe à chaque fois.
+4. Réglages > Partage avec Florence > "Créer notre foyer", puis "Inviter Florence" : envoie le lien par Messages.
+
+
+ÉTAPE 4 : CHEZ FLORENCE
+
+1. Elle touche le lien reçu. Safari s'ouvre sur l'app.
+2. Bouton Partager > "Sur l'écran d'accueil".
+3. Elle ouvre FamilyFlow depuis l'écran d'accueil, entre son identifiant et son mot de passe,
+   choisit son prénom : vos données sont partagées.
+   Si l'app installée ne voit pas le foyer, elle va dans Réglages > Partage > "J'ai un code"
+   et tape le code affiché sur ton iPhone.
+
+
+METTRE À JOUR L'APP PLUS TARD
+
+Remplace les fichiers modifiés sur GitHub (Add file > Upload files). Les iPhone reçoivent la nouvelle
+version à la prochaine ouverture, sans rien réinstaller. Vos données ne bougent pas.
+
+
+CE QUI CHANGE PAR RAPPORT À LA VERSION XCODE
+
+- Pas de widget, pas de Siri, pas de lecture du calendrier Apple, pas de notification du matin.
+- Tout le reste est là : répartition automatique, 3 modes + "À deux", rythmes (15 jours, mois, saison),
+  pièces à tour de rôle, suivi "il y a X jours", notes, menus, Bring!, semaine chargée,
+  bilan, thème de saison animé, photos de profil.
+- Réglages > Données permet d'exporter une sauvegarde de temps en temps.
+
+
+IDENTIFIANT ET MOT DE PASSE
+
+- Tant que config.js n'est pas rempli, l'app s'ouvre sans écran de connexion (sur un seul iPhone).
+- Une fois Firebase configuré, l'écran de connexion s'affiche à l'entrée de l'app.
+- "Mot de passe oublié" envoie un e-mail pour en choisir un nouveau.
+- Réglages > Compte > "Se déconnecter" pour changer de compte.
+- Sans réseau, l'app s'ouvre quand même si tu t'étais déjà connecté, avec les données de l'iPhone.

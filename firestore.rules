@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Seuls ces deux comptes peuvent lire et écrire les données du foyer.
+    // Remplace les adresses par celles créées dans Authentication.
+    match /foyers/{code} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email in ['alexandre@exemple.fr', 'florence@exemple.fr']
+        && code.size() >= 12;
+    }
+  }
+}
