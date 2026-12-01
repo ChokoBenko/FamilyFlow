@@ -1,5 +1,5 @@
 // Garde l'app disponible hors connexion. Réseau d'abord, pour recevoir les mises à jour.
-const CACHE = 'familyflow-v2';
+const CACHE = 'familyflow-v4';
 const FILES = ['./', './index.html', './styles.css', './app.js', './engine.js', './sync.js', './config.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 

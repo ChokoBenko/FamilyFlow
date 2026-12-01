@@ -8,9 +8,16 @@ const KEY = { state: 'ff-state', me: 'ff-me', season: 'ff-season', bring: 'ff-br
 function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY.state));
-    if (s && s.version === 1) return s;
+    if (s && (s.version === 1 || s.version === 2)) return withoutWork(s);
   } catch { /* données illisibles : on repart des valeurs proposées */ }
   return E.seed();
+}
+
+/** Les horaires de travail ne sont plus utilisés : on les retire des anciennes données. */
+function withoutWork(s) {
+  s.commitments = (s.commitments || []).filter((c) => c.kind !== 'work');
+  s.version = 2;
+  return s;
 }
 
 let state = loadState();
@@ -65,6 +72,7 @@ function receiveRemote(remote, { replace = false } = {}) {
   } else {
     state = E.merge(state, remote);
   }
+  withoutWork(state);
   localStorage.setItem(KEY.state, JSON.stringify(state));
   // Ne pas redessiner pendant une saisie : on attend la fin
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { pendingRender = true; return; }
@@ -444,8 +452,7 @@ function renderPlanning() {
     h('div', { class: 'card tight row' },
       h('button', { class: 'round-btn', onclick: () => { ui.week = E.addDays(ws, -7); render(); } }, '‹'),
       h('div', { class: 'center', style: 'flex:1' },
-        h('div', { class: 'bold' }, `Semaine du ${fr(ws, { day: 'numeric', month: 'long' })}`),
-        h('div', { class: 'tiny muted' }, `Rotation : semaine ${E.rotationWeek(state, ws)}`)),
+        h('div', { class: 'bold' }, `Semaine du ${fr(ws, { day: 'numeric', month: 'long' })}`)),
       h('button', { class: 'round-btn', onclick: () => { ui.week = E.addDays(ws, 7); render(); } }, '›')),
     h('div', { class: 'days' }, days.map((d, i) => {
       const k = E.dayKey(d);
@@ -548,8 +555,7 @@ function newChore() {
 function renderSettings() {
   const m = me();
   const adults = state.members.filter((x) => x.isAdult);
-  const recurring = state.commitments.filter((c) => !c.oneOffStart);
-  const oneOff = state.commitments.filter((c) => c.oneOffStart);
+    const oneOff = state.commitments.filter((c) => c.oneOffStart);
   const syncInfo = Sync.status();
   const card = (title, ...kids) => h('div', null, h('div', { class: 'small muted bold', style: 'margin:0 4px 8px;text-transform:uppercase' }, title), h('div', { class: 'card' }, kids));
 
@@ -574,20 +580,10 @@ function renderSettings() {
         avatar(x, 40), h('div', { class: 'grow' }, h('div', { class: 'bold' }, x.name), h('div', { class: 'small muted' }, x.isAdult ? 'Adulte' : 'Enfant')), h('span', { class: 'muted' }, '›'))),
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'member', draft: { id: E.uid(), name: '', emoji: '🙂', color: '#0984E3', isAdult: true, relation: '', photo: null, relief: null, isNew: true } }) }, '+ Ajouter un membre')),
 
-    card('Rotation de travail',
-      h('div', { class: 'field' }, h('label', null, 'Début d’une semaine 1 (un lundi)'),
-        h('input', { type: 'date', value: state.rotationAnchor, onchange: (e) => { if (e.target.value) { state.rotationAnchor = e.target.value; E.replan(state, E.startOfWeek(new Date())); commit(); } } })),
-      h('div', { class: 'small muted' }, `Cette semaine : semaine ${E.rotationWeek(state, new Date())} sur 3`)),
-
-    card('Horaires de travail',
-      recurring.map((c) => commitmentRow(c)),
-      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Travail', kind: 'work', memberIds: [], weekdays: [], start: 540, end: 1020, rotationWeeks: [], oneOffStart: null, oneOffEnd: null, isNew: true } }) }, '+ Ajouter un horaire'),
-      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Ils servent à répartir : qui travaille plus un jour reçoit moins de tâches ce jour-là.')),
-
     card('Absences et vacances',
       oneOff.map((c) => commitmentRow(c)),
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => { const k = E.dayKey(new Date()); openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Absent', kind: 'other', memberIds: [], weekdays: [], start: 0, end: 1440, rotationWeeks: [], oneOffStart: k, oneOffEnd: k, isNew: true } }); } }, '+ Ajouter une absence'),
-      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là. Vacances à la maison : le travail ne compte plus.')),
+      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là.')),
 
     card('Apparence',
       h('div', { class: 'field' }, h('label', null, 'Saison'),
@@ -630,21 +626,11 @@ function syncSection(info) {
   if (!info.configured) {
     return h('div', { class: 'small muted' }, 'La synchro n’est pas encore configurée. Suis la partie Firebase du guide, puis recharge la page.');
   }
-  if (!info.code) {
-    return h('div', { class: 'stack', style: 'gap:10px' },
-      h('div', { class: 'small muted' }, 'Crée votre foyer sur cet iPhone, puis envoie le lien d’invitation à l’autre adulte.'),
-      h('button', { class: 'primary-btn', onclick: () => { Sync.createFamily(state); render(); } }, 'Créer notre foyer'),
-      h('button', { class: 'ghost-btn', onclick: () => { const c = prompt('Code du foyer'); if (c && !Sync.join(c.trim())) toast('Code invalide'); render(); } }, 'J’ai un code'));
-  }
-  const link = Sync.inviteLink();
   return h('div', { class: 'stack', style: 'gap:10px' },
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'bold' }, info.label), h('div', { class: 'small muted' }, info.detail)), h('span', null, info.ok ? '🟢' : '🟠')),
-    h('button', { class: 'primary-btn', onclick: async () => {
-      if (navigator.share) { try { await navigator.share({ title: 'FamilyFlow', text: 'Rejoins notre foyer FamilyFlow :', url: link }); } catch { /* partage annulé */ } }
-      else { await navigator.clipboard.writeText(link); toast('Lien copié'); }
-    } }, `Inviter ${partner()?.name || 'l’autre adulte'}`),
-    h('div', { class: 'tiny muted' }, `Code du foyer : ${info.code}`),
-    h('button', { class: 'danger-btn', onclick: () => { if (confirm('Arrêter la synchro sur cet iPhone ?')) { Sync.leave(); render(); } } }, 'Quitter ce foyer'));
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('div', { class: 'bold' }, info.label), h('div', { class: 'small muted' }, info.detail)),
+      h('span', null, info.ok ? '🟢' : '🟠')),
+    h('div', { class: 'small muted' }, `Le foyer est lié à vos comptes : ${partner()?.name || 'l’autre adulte'} se connecte avec son identifiant sur son iPhone, et vos données sont partagées. Rien d’autre à faire.`));
 }
 
 function exportData() {
@@ -658,8 +644,8 @@ async function importData(e) {
   if (!file) return;
   try {
     const s = JSON.parse(await file.text());
-    if (s.version !== 1) throw new Error();
-    state = s;
+    if (s.version !== 1 && s.version !== 2) throw new Error();
+    state = withoutWork(s);
     commit();
     toast('Sauvegarde importée');
   } catch {
@@ -1014,10 +1000,6 @@ function commitmentSheet(s) {
   };
   return sheetFrame(d.oneOffStart ? 'Absence' : 'Horaire', h('div', null,
     h('div', { class: 'field' }, h('label', null, 'Nom'), h('input', { value: d.title, oninput: (e) => { d.title = e.target.value; } })),
-    d.oneOffStart ? h('div', { class: 'field' }, h('label', null, 'Type'),
-      h('select', { onchange: (e) => { d.kind = e.target.value; } },
-        h('option', { value: 'other', selected: d.kind !== 'holiday' ? true : null }, 'Absent (aucune tâche)'),
-        h('option', { value: 'holiday', selected: d.kind === 'holiday' ? true : null }, 'Vacances à la maison'))) : null,
     h('div', { class: 'field' }, h('label', null, 'Qui ?'),
       chips(state.members.map((m) => [m.id, `${m.emoji} ${m.name}`]), (id) => d.memberIds.includes(id), (id) => { d.memberIds = toggleIn(d.memberIds, id); render(); })),
     d.oneOffStart ? h('div', { class: 'row', style: 'margin-bottom:14px' },
@@ -1140,11 +1122,7 @@ function render() {
 
 applyTheme();
 const params = new URLSearchParams(location.search);
-const invited = params.get('foyer');
-if (invited) {
-  Sync.join(invited);
-  history.replaceState(null, '', location.pathname);
-}
+if (params.has('foyer')) history.replaceState(null, '', location.pathname);
 if (!me()) ui.sheet = { type: 'whoami' };
 Sync.start(receiveRemote, () => state, render);
 render();

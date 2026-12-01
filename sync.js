@@ -5,8 +5,10 @@
 import { FIREBASE_CONFIG } from './config.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2';
-const CODE_KEY = 'ff-foyer';
-const JOIN_KEY = 'ff-joining';
+// Un seul foyer par projet Firebase : il est lié aux comptes, pas à l'iPhone.
+// Les règles Firestore n'autorisent que vos deux adresses e-mail.
+const FOYER_ID = 'foyer-principal-familyflow';
+const SYNCED_KEY = 'ff-synced';
 const WAS_IN_KEY = 'ff-connecte';
 
 let fb = null;            // modules Firebase chargés
@@ -23,7 +25,7 @@ let redraw = () => {};
 let offline = false;
 
 const configured = () => !!(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('COLLE'));
-const code = () => localStorage.getItem(CODE_KEY);
+const code = () => FOYER_ID;
 const time = () => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
 function setStatus(ok, label, detail = '') {
@@ -68,10 +70,8 @@ function connect() {
   ref = fb.doc(fb.db, 'foyers', code());
   unsubscribe = fb.onSnapshot(ref, (snap) => {
     if (!snap.exists()) {
-      if (localStorage.getItem(JOIN_KEY) === '1') {
-        setStatus(false, 'Foyer introuvable', 'Vérifie le lien ou le code reçu.');
-        return;
-      }
+      // Premier iPhone connecté : il crée le foyer avec ses données
+      localStorage.setItem(SYNCED_KEY, '1');
       push(getLocal());
       return;
     }
@@ -81,9 +81,9 @@ function connect() {
       return;
     }
     try {
-      // Premier branchement d'un nouvel iPhone : il prend le foyer tel quel
-      const replace = localStorage.getItem(JOIN_KEY) === '1';
-      localStorage.removeItem(JOIN_KEY);
+      // Premier branchement d'un iPhone : il prend le foyer tel quel
+      const replace = localStorage.getItem(SYNCED_KEY) !== '1';
+      localStorage.setItem(SYNCED_KEY, '1');
       onRemote(JSON.parse(data.state), { replace });
       setStatus(true, 'Synchronisé', `Dernier échange : ${time()}`);
     } catch {
@@ -161,31 +161,4 @@ export const Sync = {
     return { configured: configured(), code: code(), ...status };
   },
 
-  createFamily() {
-    const bytes = crypto.getRandomValues(new Uint8Array(12));
-    const c = Array.from(bytes, (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
-    localStorage.setItem(CODE_KEY, c);
-    localStorage.removeItem(JOIN_KEY);
-    setStatus(false, 'Connexion…');
-    connect();
-  },
-
-  join(c) {
-    if (!/^[a-z0-9]{12,40}$/i.test(c)) return false;
-    localStorage.setItem(CODE_KEY, c);
-    localStorage.setItem(JOIN_KEY, '1');
-    setStatus(false, 'Connexion…');
-    connect();
-    return true;
-  },
-
-  leave() {
-    disconnect();
-    localStorage.removeItem(CODE_KEY);
-    localStorage.removeItem(JOIN_KEY);
-  },
-
-  inviteLink() {
-    return `${location.origin}${location.pathname}?foyer=${code()}`;
-  },
 };

@@ -25,18 +25,8 @@ export function seed() {
   const rose = { id: uid(), name: 'Rose', emoji: '👶', color: '#FF9F68', isAdult: false, relation: '', photo: null, relief: null };
   const emma = { id: uid(), name: 'Emma', emoji: '🦋', color: '#00B894', isAdult: false, relation: '', photo: null, relief: null };
 
-  const work = (memberId, weekdays, start, end, rotationWeeks = []) => ({
-    id: uid(), title: 'Travail', kind: 'work', memberIds: [memberId], weekdays, start, end, rotationWeeks,
-    oneOffStart: null, oneOffEnd: null,
-  });
-  const commitments = [
-    work(alex.id, [0, 3, 4], hm(8, 30), hm(18)),
-    work(alex.id, [1], hm(12, 30), hm(19)),
-    work(alex.id, [2], hm(8, 30), hm(18), [1]),
-    work(alex.id, [5], hm(8, 30), hm(18), [2, 3]),
-    work(flo.id, [0, 1, 3], hm(8, 45), hm(17, 30)),
-    work(flo.id, [2], hm(8, 45), hm(17, 30), [2, 3]),
-  ];
+  // Pas d'horaires de travail : la répartition se fait sur la charge de tâches de chacun.
+  const commitments = [];
 
   const c = (title, icon, duration, opts = {}) => ({
     id: uid(), title, icon, duration, effort: 1, freq: 'perWeek', times: 1, days: [],
@@ -80,7 +70,7 @@ export function seed() {
   const voitures = c('Nettoyer les voitures', '🚗', 60, { effort: 2, freq: 'monthly', days: [5], monthInterval: 2, monthOffset: 1 });
 
   return {
-    version: 1,
+    version: 2,
     members: [alex, flo, rose, emma],
     commitments,
     chores: [menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
