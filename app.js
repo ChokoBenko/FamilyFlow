@@ -24,8 +24,8 @@ let state = loadState();
 
 /** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
 function withBaths() {
-  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state);
-  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch) return false;
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb) return false;
   const ws = E.startOfWeek(new Date());
   if (Object.keys(state.planned || {}).length) {
     E.replan(state, ws);
@@ -126,6 +126,7 @@ function toast(text) {
 
 const fr = (d, opts) => d.toLocaleDateString('fr-FR', opts);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+// eslint-disable-next-line no-unused-vars
 const minutes = (n) => (n >= 60 ? `${Math.floor(n / 60)} h ${n % 60 ? E.pad(n % 60) : ''}`.trim() : `${n} min`);
 const timeInput = (m) => `${E.pad(Math.floor(m / 60))}:${E.pad(m % 60)}`;
 const fromTime = (s) => { const [a, b] = s.split(':').map(Number); return a * 60 + (b || 0); };
@@ -309,7 +310,7 @@ function renderHome() {
         h('div', { style: 'flex:1' },
           h('div', { class: 'small muted' }, "Ta part aujourd'hui"),
           h('div', { class: 'title3' }, mine.length
-            ? `${mine.length} tâche${mine.length > 1 ? 's' : ''} · ${minutes(mine.reduce((n, t) => n + t.duration, 0))}`
+            ? `${mine.length} tâche${mine.length > 1 ? 's' : ''}`
             : 'Rien pour toi, profite')),
         h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
       reliefBanner(m)),
@@ -367,7 +368,7 @@ function taskSection(title, m, tasks, emptyText) {
     h('div', { class: 'section-head' },
       avatar(m),
       h('div', { class: 'title2', style: 'flex:1' }, title),
-      h('div', { class: 'small muted' }, `${tasks.length - left.length}/${tasks.length} · ${minutes(left.reduce((n, t) => n + t.duration, 0))}`)),
+      h('div', { class: 'small muted' }, `${tasks.length - left.length}/${tasks.length} faites`)),
     !tasks.length ? h('div', { class: 'empty' }, emptyText) : null,
     tasks.length && !left.length ? h('div', { class: 'empty', style: 'color:var(--green);font-weight:700' }, '✓ Tout est fait') : null,
     left.map((t) => taskRow(t, false)));
@@ -389,7 +390,7 @@ function taskRow(t, showPerson = true) {
         : null),
     t.title.toLowerCase().includes('liste de courses') && !t.done
       ? h('button', { class: 'round-btn', style: 'width:38px;height:38px;font-size:17px', 'aria-label': 'Envoyer à Bring!', onclick: () => openSheet({ type: 'bring' }) }, '🛒')
-      : h('div', { class: 'dur' }, minutes(t.duration)));
+      : null);
 }
 
 function toggleTask(id) {
@@ -483,7 +484,7 @@ function renderPlanning() {
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => E.addDays(ws, i));
   if (!days.some((d) => E.dayKey(d) === ui.day)) ui.day = E.dayKey(ws);
   const st = E.stats(state, ws).filter((x) => x.member.isAdult);
-  const max = Math.max(1, ...st.map((x) => x.minutes));
+  const max = Math.max(1, ...st.map((x) => x.count));
 
   return h('div', { class: 'stack' },
     h('div', { class: 'row', style: 'margin-top:8px' },
@@ -505,8 +506,8 @@ function renderPlanning() {
       h('div', { class: 'title3', style: 'margin-bottom:8px' }, 'Répartition de la semaine'),
       st.map((x) => h('div', { style: 'margin-top:10px' },
         h('div', { class: 'row' }, avatar(x.member, 28), h('div', { class: 'bold', style: 'flex:1' }, x.member.name),
-          h('div', { class: 'small muted' }, `${minutes(x.minutes)} · ${x.count} tâches`)),
-        h('div', { class: 'bar' }, h('div', { style: `width:${(x.minutes / max) * 100}%;background:${col(x.member.color)}` }))))),
+          h('div', { class: 'small muted' }, `${x.count} tâches`)),
+        h('div', { class: 'bar' }, h('div', { style: `width:${(x.count / max) * 100}%;background:${col(x.member.color)}` }))))),
     dayDetail(ui.day),
     h('button', { class: 'ghost-btn', onclick: () => { E.replan(state, ws); commit(); toast('Semaine réorganisée'); } }, '🪄  Réorganiser la semaine'));
 }
@@ -528,7 +529,7 @@ function dayDetail(key) {
     h('div', { class: 'tiny muted' }, 'Touche une tâche pour la déplacer, changer de personne ou d’endroit.'),
     groups.map(([title, m, list]) => h('div', null,
       h('div', { class: 'section-head', style: 'margin-top:8px' }, avatar(m, 30), h('div', { class: 'bold', style: 'flex:1' }, title),
-        h('div', { class: 'small muted' }, minutes(list.reduce((n, t) => n + t.duration, 0)))),
+        h('div', { class: 'small muted' }, `${list.length} tâche${list.length > 1 ? 's' : ''}`)),
       list.map((t) => taskRow(t, false)))));
 }
 
@@ -578,7 +579,7 @@ function choreList() {
     h('div', { style: 'font-size:24px;width:32px;text-align:center' }, c.icon),
     h('div', { class: 'grow' },
       h('div', { class: 'bold' }, c.title),
-      h('div', { class: 'small muted' }, `${E.frequencyText(c)} · ${c.duration} min`)),
+      h('div', { class: 'small muted' }, E.frequencyText(c))),
     h('div', { class: 'tiny muted' }, { fixed: 'Fixe', preferred: 'Préféré', auto: 'Auto', together: 'À deux' }[c.mode]),
     h('span', { class: 'muted' }, '›')))));
 }
@@ -738,7 +739,7 @@ function taskSheet(s) {
   };
   return sheetFrame(t.title, h('div', { class: 'stack' },
     h('div', { class: 'card center' }, h('div', { style: 'font-size:44px' }, t.icon),
-      h('div', { class: 'muted' }, `${cap(fr(E.parseDay(t.date), { weekday: 'long', day: 'numeric', month: 'long' }))} · ${minutes(t.duration)}`),
+      h('div', { class: 'muted' }, `${cap(fr(E.parseDay(t.date), { weekday: 'long', day: 'numeric', month: 'long' }))}`),
       h('div', { class: 'bold', style: 'margin-top:4px' }, taskLabel(t))),
     h('div', { class: 'card' },
       h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'ATTRIBUER À'),
@@ -957,16 +958,16 @@ function bilanSheet(s) {
   const ws = E.addDays(E.startOfWeek(new Date()), s.week ? -7 : 0);
   const st = E.stats(state, ws);
   const adults = st.filter((x) => x.member.isAdult);
-  const total = Math.max(1, adults.reduce((n, x) => n + x.minutes, 0));
+  const total = Math.max(1, adults.reduce((n, x) => n + x.count, 0));
   const seg = (v, text) => h('button', { class: (s.week || 0) === v ? 'on' : '', onclick: () => { s.week = v; render(); } }, text);
   return sheetFrame('Bilan', h('div', { class: 'stack' },
     h('div', { class: 'seg' }, seg(0, 'Cette semaine'), seg(1, 'Semaine dernière')),
     h('div', { class: 'card' },
       h('div', { class: 'title3' }, 'Part de chacun'),
       h('div', { style: 'display:flex;height:18px;border-radius:10px;overflow:hidden;margin:14px 0' },
-        adults.map((x) => h('div', { style: `width:${(x.minutes / total) * 100}%;background:${col(x.member.color)}` }))),
+        adults.map((x) => h('div', { style: `width:${(x.count / total) * 100}%;background:${col(x.member.color)}` }))),
       adults.map((x) => h('div', { class: 'list-row' }, avatar(x.member, 30), h('div', { class: 'grow bold' }, x.member.name),
-        h('div', null, `${Math.round((x.minutes / total) * 100)} % · ${minutes(x.minutes)}`)))),
+        h('div', null, `${Math.round((x.count / total) * 100)} % · ${x.count} tâches`)))),
     h('div', { class: 'card' },
       h('div', { class: 'title3' }, 'Tâches validées'),
       st.filter((x) => x.count).map((x) => h('div', { style: 'margin-top:12px' },
@@ -1048,7 +1049,6 @@ function choreSheet(s) {
     d.afterId ? h('div', { class: 'switch' }, h('span', null, 'Même personne, dans la foulée'), h('input', { type: 'checkbox', checked: d.samePerson, onchange: (e) => { d.samePerson = e.target.checked; } })) : null,
 
     h('div', { class: 'row', style: 'margin:6px 0 14px' },
-      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Durée (min)'), h('input', { type: 'number', min: 5, step: 5, value: d.duration, onchange: (e) => { d.duration = Number(e.target.value) || 5; } })),
       h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Effort'),
         h('select', { onchange: (e) => { d.effort = Number(e.target.value); } },
           [[1, 'Léger'], [2, 'Moyen'], [3, 'Costaud']].map(([v, t]) => h('option', { value: v, selected: d.effort === v ? true : null }, t))))),
@@ -1276,7 +1276,7 @@ function swipeScreen() {
     hint('up', 'Les deux', 'var(--accent)', 'bottom:18px;left:50%;margin-left:-50px;width:100px'),
     h('div', { style: 'font-size:72px' }, c.icon),
     h('div', { class: 'title2' }, c.title),
-    h('div', { class: 'muted' }, `${E.frequencyText(c)} · ${c.duration} min`),
+    h('div', { class: 'muted' }, E.frequencyText(c)),
     c.rooms?.length ? h('div', { class: 'small muted' }, c.rooms.join(' · ')) : null);
   queueMicrotask(() => attachSwipe(card, () => vote(c.id, left.id), () => vote(c.id, right.id), () => vote(c.id, 'both')));
 

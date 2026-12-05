@@ -73,7 +73,7 @@ export function seed() {
 
   return {
     version: 2,
-    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres'],
+    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1'],
     members: [alex, flo, rose, emma],
     commitments,
     chores: [...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
@@ -284,7 +284,13 @@ export function plan(state, weekStart) {
       });
     });
   }
-  occ.sort((a, b) => a.depth - b.depth || b.duration * b.effort - a.duration * a.effort);
+  // une tâche suivie « dans la foulée » par la même personne compte avec sa suite
+  const kids = {};
+  for (const c of state.chores) if (c.active && c.samePerson && c.afterId) (kids[c.afterId] ??= []).push(c.id);
+  const chain = (id, k = 0) => 1 + (k > 5 ? 0 : (kids[id] || []).reduce((n, x) => n + chain(x, k + 1), 0));
+  // d'abord les tâches qui ont déjà une personne, puis les tâches auto pour équilibrer
+  const modeRank = { fixed: 0, preferred: 1, together: 2, auto: 3 };
+  occ.sort((a, b) => a.depth - b.depth || (modeRank[a.mode] ?? 3) - (modeRank[b.mode] ?? 3) || a.dayIndex - b.dayIndex || chain(b.choreId) - chain(a.choreId) || b.effort - a.effort);
 
   // 3. Attribution
   const load = {};
@@ -293,14 +299,17 @@ export function plan(state, weekStart) {
   const assigned = {};
   const result = [];
 
+  // Équilibre au nombre de tâches : par jour d'abord, puis sur la semaine
+  const dayCnt = {};
+  const weekCnt = {};
+  const cntDay = (m, d) => dayCnt[m]?.[d] || 0;
   const score = (m, o) => {
     const past = hist.counts[o.choreId]?.[m] || 0;
     const week = same[o.choreId]?.[m] || 0;
-    const dayPenalty = Math.floor((DAY_END - DAY_START - (free[m]?.[o.dayIndex] || 0)) / 10);
     const reliefPenalty = relief(m, o.dayIndex) === 'light' ? 300 : 0;
-    return (load[m] || 0) + past * 20 + week * 40 + dayPenalty + reliefPenalty;
+    return cntDay(m, o.dayIndex) * 100 + (weekCnt[m] || 0) * 15 + week * 30 + past * 3 + reliefPenalty;
   };
-  const hasRoom = (m, o) => (free[m]?.[o.dayIndex] || 0) >= o.duration;
+  const hasRoom = (m, o) => relief(m, o.dayIndex) !== 'pause';
   const bestAmong = (cands, o) => {
     let best = null;
     for (const m of cands) {
@@ -309,9 +318,9 @@ export function plan(state, weekStart) {
     }
     return best;
   };
-  const take = (m, o) => {
-    free[m][o.dayIndex] -= o.duration;
-    load[m] = (load[m] || 0) + o.duration * o.effort;
+  const take = (m, o, n = chain(o.choreId)) => {
+    (dayCnt[m] ??= [0, 0, 0, 0, 0, 0, 0])[o.dayIndex] += n;
+    weekCnt[m] = (weekCnt[m] || 0) + n;
   };
 
   for (const o of occ) {
@@ -324,7 +333,6 @@ export function plan(state, weekStart) {
     // "Dans la foulée" : même personne que la tâche d'avant
     const prev = o.followParent && assigned[o.parentId]?.[o.dayIndex];
     if (prev && relief(prev, o.dayIndex) !== 'pause') {
-      take(prev, o);
       (assigned[o.choreId] ??= {})[o.dayIndex] = prev;
       result.push({ ...base, memberId: prev });
       continue;
@@ -343,10 +351,11 @@ export function plan(state, weekStart) {
         chosen = bestAmong(pool.filter((m) => m !== o.ownerId), o) ?? bestAmong(adults.filter((m) => m !== o.ownerId), o);
       } else {
         chosen = o.ownerId || bestAmong(pool, o);
-        if (chosen && !hasRoom(chosen, o)) conflict = true;
       }
     } else if (o.mode === 'preferred') {
-      if (o.ownerId && hasRoom(o.ownerId, o)) chosen = o.ownerId;
+      const others = pool.filter((m) => m !== o.ownerId && hasRoom(m, o));
+      const tooMuch = others.length && others.every((m) => cntDay(o.ownerId, o.dayIndex) - cntDay(m, o.dayIndex) >= 3);
+      if (o.ownerId && hasRoom(o.ownerId, o) && !tooMuch) chosen = o.ownerId;
       else {
         const ownerOk = o.ownerId && relief(o.ownerId, o.dayIndex) !== 'pause';
         chosen = bestAmong(pool.filter((m) => m !== o.ownerId), o) ?? (ownerOk ? o.ownerId : null);
@@ -356,7 +365,7 @@ export function plan(state, weekStart) {
     }
 
     if (chosen) {
-      if (free[chosen]) take(chosen, o);
+      take(chosen, o);
       (assigned[o.choreId] ??= {})[o.dayIndex] = chosen;
       (same[o.choreId] ??= {})[chosen] = (same[o.choreId]?.[chosen] || 0) + 1;
     }
@@ -760,5 +769,13 @@ export function roomsPlural(state) {
   const c = state.chores.find((x) => x.title === 'Faire les poussières');
   if (c?.rooms) c.rooms = c.rooms.map((r) => (r === 'Chambre' ? 'Chambres' : r));
   state.extras.push('chambres');
+  return true;
+}
+
+/** Nouvelle répartition au nombre de tâches : recalcul une fois des semaines déjà prévues. */
+export function rebalanceOnce(state) {
+  state.extras ??= [];
+  if (state.extras.includes('equilibre-1')) return false;
+  state.extras.push('equilibre-1');
   return true;
 }
