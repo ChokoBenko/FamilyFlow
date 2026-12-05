@@ -21,6 +21,20 @@ function withoutWork(s) {
 }
 
 let state = loadState();
+
+/** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
+function withBaths() {
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch) return false;
+  const ws = E.startOfWeek(new Date());
+  if (Object.keys(state.planned || {}).length) {
+    E.replan(state, ws);
+    const next = E.addDays(ws, 7);
+    if (E.tasksInWeek(state, next).length) E.replan(state, next);
+  }
+  return true;
+}
+if (withBaths()) localStorage.setItem(KEY.state, JSON.stringify(state));
 const ui = {
   tab: 'home',
   week: E.startOfWeek(new Date()),
@@ -73,6 +87,8 @@ function receiveRemote(remote, { replace = false } = {}) {
     state = E.merge(state, remote);
   }
   withoutWork(state);
+  if (withBaths()) { commit(); return; }
+  if (maybeApplyPreferences()) { commit(); return; }
   localStorage.setItem(KEY.state, JSON.stringify(state));
   // Ne pas redessiner pendant une saisie : on attend la fin
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { pendingRender = true; return; }
@@ -136,12 +152,21 @@ const SEASONS = {
     sky: ['#F7B267', '#F4845F', '#C8553D'], hills: ['#A0522D', '#6B3A2A'], sun: '#FFE0A3', parts: ['🍂', '🍁', '🍂'], fall: 30, sway: 28 },
   winter: { name: 'Hiver', emoji: '❄️', tagline: 'Au chaud, chacun sa part', accent: '#3B82C4',
     sky: ['#1E3C72', '#6A8FC7', '#DDE8F5'], hills: ['#E8F0FA', '#FFFFFF'], sun: '#F5F7FA', parts: ['❄️'], fall: 22, sway: 14 },
+  // Thèmes de fête : octobre et décembre
+  halloween: { name: 'Halloween', emoji: '🎃', tagline: 'Des tâches à faire frémir… mais vite faites', accent: '#E8730C',
+    sky: ['#1B0B2E', '#4A1A5C', '#C2571A'], hills: ['#2B1B3A', '#150B1F'], sun: '#FFD9A0',
+    parts: ['🦇', '🍂', '🦇', '👻'], fall: 18, sway: 34, ground: ['🎃', '🕸️', '🎃'] },
+  christmas: { name: 'Noël', emoji: '🎄', tagline: 'La maison se prépare pour les fêtes', accent: '#C0392B',
+    sky: ['#0B1F3A', '#1F4E79', '#9EC1E0'], hills: ['#E6EEF7', '#FFFFFF'], sun: '#FFF6D5',
+    parts: ['❄️', '❄️', '✨'], fall: 20, sway: 16, ground: ['🎄', '🎁', '⛄', '🎄'] },
 };
 
 function seasonKey() {
   const forced = localStorage.getItem(KEY.season);
   if (forced && SEASONS[forced]) return forced;
   const m = new Date().getMonth() + 1;
+  if (m === 10) return 'halloween';
+  if (m === 12) return 'christmas';
   if (m >= 3 && m <= 5) return 'spring';
   if (m >= 6 && m <= 8) return 'summer';
   if (m >= 9 && m <= 11) return 'autumn';
@@ -191,6 +216,19 @@ function drawSeason(cv, s, t) {
   };
   hill(0.42, 0.6, 14, s.hills[0]);
   hill(0.28, 2.2, 10, s.hills[1]);
+  // décorations posées sur la colline (citrouilles, sapins…)
+  if (s.ground) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    s.ground.forEach((g, i) => {
+      // à droite, sur la colline du fond, au-dessus du bouton et loin du texte
+      const x = w * (0.6 + i * (0.36 / Math.max(s.ground.length - 1, 1)));
+      const y = hgt * (1 - 0.42) + Math.sin((x / w) * Math.PI * 2 + 0.6) * 14 + 6;
+      ctx.font = `${22 + (i % 2) * 6}px serif`;
+      ctx.fillText(g, x, y);
+    });
+    ctx.restore();
+  }
   // ce qui tombe
   for (let i = 0; i < 22; i++) {
     const seed = ((i * 7919) % 997) / 997;
@@ -276,6 +314,8 @@ function renderHome() {
         h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
       reliefBanner(m)),
 
+    waitingForPartner() ? h('div', { class: 'card tight row' }, h('span', { style: 'font-size:22px' }, '⏳'),
+      h('div', { class: 'small' }, `Tes choix sont enregistrés. La répartition se fera dès que ${partner().name} aura fait les siens.`)) : null,
     menuCard(key),
     notesCard(5),
 
@@ -485,6 +525,7 @@ function dayDetail(key) {
   if (orphans.length) groups.push(['À attribuer', null, orphans]);
   return h('div', { class: 'stack', style: 'gap:8px' },
     h('div', { class: 'title3' }, cap(fr(E.parseDay(key), { weekday: 'long', day: 'numeric', month: 'long' }))),
+    h('div', { class: 'tiny muted' }, 'Touche une tâche pour la déplacer, changer de personne ou d’endroit.'),
     groups.map(([title, m, list]) => h('div', null,
       h('div', { class: 'section-head', style: 'margin-top:8px' }, avatar(m, 30), h('div', { class: 'bold', style: 'flex:1' }, title),
         h('div', { class: 'small muted' }, minutes(list.reduce((n, t) => n + t.duration, 0)))),
@@ -523,7 +564,7 @@ function trackingView() {
           h('div', { class: 'bold' }, x.chore.title),
           h('div', { class: 'small', style: `color:${colors[x.level]}` }, since, who ? h('span', { class: 'muted' }, ` · ${who}`) : null),
           h('div', { class: 'gauge' }, h('div', { style: `width:${fill * 100}%;background:${colors[x.level]}` }))),
-        h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'didit', choreId: x.chore.id }) }, 'Fait'));
+        h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'didit', choreId: x.chore.id }) }, 'Fait…'));
     })));
 }
 
@@ -579,6 +620,14 @@ function renderSettings() {
       state.members.map((x) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'member', draft: structuredClone(x) }) },
         avatar(x, 40), h('div', { class: 'grow' }, h('div', { class: 'bold' }, x.name), h('div', { class: 'small muted' }, x.isAdult ? 'Adulte' : 'Enfant')), h('span', { class: 'muted' }, '›'))),
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'member', draft: { id: E.uid(), name: '', emoji: '🙂', color: '#0984E3', isAdult: true, relation: '', photo: null, relief: null, isNew: true } }) }, '+ Ajouter un membre')),
+
+    card('Qui préfère faire quoi ?',
+      h('div', { class: 'small muted', style: 'margin-bottom:10px' }, 'Refaites le choix des tâches à la Tinder, chacun sur son iPhone.'),
+      h('button', { class: 'ghost-btn', onclick: () => {
+        if (!confirm('Recommencer le choix des préférences pour vous deux ?')) return;
+        state.prefs = {}; state.prefsDone = {}; state.prefsApplied = false; ui.skipVote = false; ui.voteStack = [];
+        commit();
+      } }, '💞  Refaire le choix des tâches')),
 
     card('Absences et vacances',
       oneOff.map((c) => commitmentRow(c)),
@@ -671,6 +720,7 @@ function renderSheet() {
     case 'member': return memberSheet(s);
     case 'commitment': return commitmentSheet(s);
     case 'whoami': return whoamiSheet();
+    case 'prefsResult': return prefsResultSheet(s);
     default: return null;
   }
 }
@@ -696,9 +746,58 @@ function taskSheet(s) {
         avatar(m), h('div', { class: 'grow bold' }, m.name), t.memberId === m.id ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
       h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => assign('both') },
         avatar(null), h('div', { class: 'grow bold' }, 'Tous les deux'), (t.sharedIds || []).length ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
+    rescheduleCard(t),
+    roomCard(t),
     t.title.toLowerCase().includes('liste de courses')
       ? h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'bring' }) }, '🛒  Envoyer à Bring!') : null,
     h('button', { class: t.done ? 'ghost-btn' : 'primary-btn', onclick: () => { ui.sheet = null; toggleTask(t.id); } }, t.done ? 'Décocher' : '✓  C’est fait')));
+}
+
+/** Reprogrammer : un autre jour, en un geste. */
+function rescheduleCard(t) {
+  const move = (key) => {
+    if (!key || key === t.date) return;
+    const copy = E.moveTask(state, t.id, key);
+    if (!copy) return;
+    ui.sheet = null;
+    ui.day = key;
+    const d = E.parseDay(key);
+    ui.week = E.startOfWeek(d);
+    commit();
+    toast(`Déplacée à ${fr(d, { weekday: 'long', day: 'numeric' })}`);
+  };
+  const today = E.dayKey(new Date());
+  const from = t.date > today ? E.parseDay(t.date) : new Date();
+  const options = [];
+  if (t.date !== today) options.push([today, "Aujourd'hui"]);
+  for (let i = 1; i <= 3; i++) {
+    const d = E.addDays(from, i);
+    options.push([E.dayKey(d), i === 1 && E.dayKey(from) === today ? 'Demain' : cap(fr(d, { weekday: 'short', day: 'numeric' }))]);
+  }
+  return h('div', { class: 'card' },
+    h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'REPROGRAMMER'),
+    h('div', null, options.map(([k, text]) => h('button', { class: 'chip', onclick: () => move(k) }, text))),
+    h('div', { class: 'row', style: 'margin-top:6px' },
+      h('span', { class: 'small muted' }, 'Autre jour'),
+      h('input', { type: 'date', min: today, value: t.date, onchange: (e) => move(e.target.value) })));
+}
+
+/** Endroit : la pièce concernée par la tâche. */
+function roomCard(t) {
+  const chore = state.chores.find((c) => c.id === t.choreId);
+  const current = t.title.includes(' · ') ? t.title.split(' · ').slice(1).join(' · ') : '';
+  const presets = ['Pièce à vivre', 'Bureau', 'Chambre', 'Chambre des filles', 'Cuisine', 'Salle de bain', 'Entrée', 'Couloir'];
+  const rooms = [...new Set([...(chore?.rooms || []), ...presets, ...(current ? [current] : [])])];
+  const pick = (room) => {
+    E.setRoom(state, t.id, room === current ? '' : room);
+    commit();
+  };
+  return h('div', { class: 'card' },
+    h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'ENDROIT'),
+    h('div', null, rooms.map((r) => h('button', { class: `chip${r === current ? ' on' : ''}`, onclick: () => pick(r) }, r))),
+    h('input', { placeholder: 'Autre endroit, puis Entrée', style: 'margin-top:4px',
+      onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { E.setRoom(state, t.id, e.target.value.trim()); commit(); } } }),
+    h('div', { class: 'tiny muted', style: 'margin-top:8px' }, 'Seulement pour ce jour. Pour changer les pièces de toutes les semaines, va dans Tâches > Réglages.'));
 }
 
 function reliefSheet() {
@@ -740,19 +839,47 @@ function noteSheet(s) {
     h('button', { class: 'primary-btn', onclick: save }, 'Ajouter la note')), { done: save, doneLabel: 'Ajouter' });
 }
 
+/** Enregistre la dernière fois, puis recalcule la semaine concernée et la semaine en cours. */
+function saveLastDone(choreId, dateKeyStr, memberId) {
+  E.recordLastDone(state, choreId, dateKeyStr, memberId);
+  const thisWeek = E.startOfWeek(new Date());
+  const thatWeek = E.startOfWeek(E.parseDay(dateKeyStr));
+  if (E.dayKey(thatWeek) !== E.dayKey(thisWeek)) E.applyDoneLogs(state, thatWeek);
+  E.replan(state, thisWeek);
+  const next = E.addDays(thisWeek, 7);
+  if (E.tasksInWeek(state, next).length) E.replan(state, next);
+}
+
+function lastDoneText(choreId) {
+  const log = state.doneLogs?.[choreId];
+  const x = E.tracking(state).find((i) => i.chore.id === choreId);
+  const when = x?.last ? cap(fr(x.last.date, { weekday: 'long', day: 'numeric', month: 'long' })) : null;
+  const who = x?.last?.memberId ? member(x.last.memberId)?.name : null;
+  return when ? `${when}${who ? ` · ${who}` : ''}` : (log ? '' : 'Pas encore indiquée');
+}
+
 function diditSheet(s) {
   const c = state.chores.find((x) => x.id === s.choreId);
+  const today = E.dayKey(new Date());
+  s.date ??= today;
+  const day = (offset) => E.dayKey(E.addDays(new Date(), -offset));
+  const chip = (k, text) => h('button', { class: `chip${s.date === k ? ' on' : ''}`, onclick: () => { s.date = k; render(); } }, text);
   const log = (memberId) => {
-    state.doneLogs[s.choreId] = { date: new Date().toISOString(), memberId };
-    const t = Object.values(state.planned).find((x) => x.choreId === s.choreId && !x.done && x.date === E.dayKey(new Date()));
-    if (t) { t.done = true; t.doneAt = new Date().toISOString(); t.doneBy = memberId; t.memberId = memberId; t.sharedIds = []; }
+    saveLastDone(s.choreId, s.date, memberId);
     ui.sheet = null;
     commit();
-    toast('C’est noté');
+    toast('C’est noté, le planning suit');
   };
-  return sheetFrame(c?.title || 'Fait', h('div', { class: 'card' },
-    h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'QUI L’A FAIT ?'),
-    state.members.map((m) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => log(m.id) }, avatar(m), h('div', { class: 'grow bold' }, m.name)))));
+  return sheetFrame(c?.title || 'Dernière fois', h('div', { class: 'stack' },
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'QUAND ?'),
+      h('div', null, chip(today, "Aujourd'hui"), chip(day(1), 'Hier'), chip(day(2), 'Avant-hier')),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('span', { class: 'small muted' }, 'Autre date'),
+        h('input', { type: 'date', max: today, value: s.date, onchange: (e) => { if (e.target.value) { s.date = e.target.value; render(); } } }))),
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'QUI L’A FAIT ?'),
+      state.members.map((m) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => log(m.id) }, avatar(m), h('div', { class: 'grow bold' }, m.name)))),
+    h('div', { class: 'tiny muted center' }, 'L’app s’en sert pour le prochain passage et pour le tour de rôle.')));
 }
 
 function menusSheet(s) {
@@ -883,7 +1010,7 @@ function choreSheet(s) {
     fixed: 'Toujours la même personne. Jamais transférée, sauf en cas de pause.',
     preferred: 'Cette personne passe en priorité. Si sa journée est trop chargée, la tâche va à l’autre.',
     auto: 'Le moteur choisit selon le temps libre et la charge de chacun.',
-    together: 'Pour vous deux, à faire ensemble. Elle compte dans la part de chacun.',
+    together: 'Pour vous deux : l’un, l’autre ou ensemble. Pas d’alternance, le premier dispo s’en charge.',
   };
 
   return sheetFrame(d.isNew ? 'Nouvelle tâche' : 'Modifier', h('div', null,
@@ -892,6 +1019,15 @@ function choreSheet(s) {
       h('input', { value: d.title, placeholder: 'Nom de la tâche', oninput: (e) => { d.title = e.target.value; } })),
     h('div', { class: 'switch' }, h('span', null, 'Active'), h('input', { type: 'checkbox', checked: d.active, onchange: (e) => { d.active = e.target.checked; } })),
 
+    d.isNew ? null : h('div', { class: 'field' }, h('label', null, 'Dernière fois'),
+      h('div', { class: 'row' },
+        h('div', { class: 'grow' }, lastDoneText(d.id)),
+        h('button', { class: 'pill-btn', onclick: () => {
+          // on garde les changements en cours de la fiche, puis on ouvre "Dernière fois"
+          const i = state.chores.findIndex((c) => c.id === d.id);
+          if (i >= 0 && d.title.trim()) { const { isNew, ...clean } = d; state.chores[i] = clean; }
+          openSheet({ type: 'didit', choreId: d.id });
+        } }, 'Indiquer'))),
     h('div', { class: 'field' }, h('label', null, 'Rythme'),
       h('select', { onchange: (e) => { d.freq = e.target.value; rerender(); } },
         Object.entries(freqLabels).map(([k, t]) => h('option', { value: k, selected: d.freq === k ? true : null }, t)))),
@@ -1042,6 +1178,147 @@ function resizeImage(file, size) {
   });
 }
 
+
+// ============ Choix des tâches "à la Tinder" (une seule fois) ============
+
+const adultsPair = () => state.members.filter((m) => m.isAdult).slice(0, 2);
+
+function needsVote() {
+  const m = me();
+  return !!m && m.isAdult && !state.prefsApplied && !state.prefsDone?.[m.id] && E.votableChores(state).length > 0 && !ui.skipVote;
+}
+
+function waitingForPartner() {
+  const m = me();
+  const p = partner();
+  return !!m && !!p && !state.prefsApplied && state.prefsDone?.[m.id] && !state.prefsDone?.[p.id];
+}
+
+/** Les deux ont voté : on règle les tâches et on montre le résultat. */
+function maybeApplyPreferences() {
+  const pair = adultsPair();
+  if (state.prefsApplied || pair.length < 2 || !pair.every((m) => state.prefsDone?.[m.id])) return false;
+  const summary = E.applyPreferences(state);
+  const ws = E.startOfWeek(new Date());
+  E.replan(state, ws);
+  ui.sheet = { type: 'prefsResult', summary: summary && Object.fromEntries(Object.entries(summary).map(([k, v]) => [k, v.map((c) => c.id)])) };
+  return true;
+}
+
+function vote(choreId, value) {
+  const m = me();
+  state.prefs ??= {};
+  state.prefs[m.id] ??= {};
+  state.prefs[m.id][choreId] = value;
+  ui.voteStack = [...(ui.voteStack || []), choreId];
+  const left = E.votableChores(state).filter((c) => !state.prefs[m.id][c.id]);
+  if (!left.length) {
+    state.prefsDone ??= {};
+    state.prefsDone[m.id] = true;
+    maybeApplyPreferences();
+  }
+  commit();
+}
+
+function undoVote() {
+  const m = me();
+  const last = (ui.voteStack || []).pop();
+  if (last && state.prefs?.[m.id]) { delete state.prefs[m.id][last]; commit(); }
+}
+
+function attachSwipe(card, onLeft, onRight, onUp) {
+  let sx = 0; let sy = 0; let dx = 0; let dy = 0; let active = false;
+  const hints = card.querySelectorAll('[data-hint]');
+  const show = () => hints.forEach((el) => {
+    const k = el.dataset.hint;
+    const v = k === 'left' ? -dx : k === 'right' ? dx : -dy;
+    el.style.opacity = Math.max(0, Math.min(1, v / 90));
+  });
+  card.addEventListener('pointerdown', (e) => {
+    active = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0;
+    card.setPointerCapture(e.pointerId);
+    card.style.transition = 'none';
+  });
+  card.addEventListener('pointermove', (e) => {
+    if (!active) return;
+    dx = e.clientX - sx; dy = e.clientY - sy;
+    card.style.transform = `translate(${dx}px, ${dy}px) rotate(${dx / 18}deg)`;
+    show();
+  });
+  const end = () => {
+    if (!active) return;
+    active = false;
+    card.style.transition = 'transform 0.25s ease-out';
+    const fly = (x, y, fn) => { card.style.transform = `translate(${x}px, ${y}px) rotate(${x / 18}deg)`; setTimeout(fn, 200); };
+    if (dx < -90) fly(-600, dy, onLeft);
+    else if (dx > 90) fly(600, dy, onRight);
+    else if (dy < -90) fly(dx, -900, onUp);
+    else { card.style.transform = ''; dx = 0; dy = 0; show(); }
+  };
+  card.addEventListener('pointerup', end);
+  card.addEventListener('pointercancel', end);
+}
+
+function swipeScreen() {
+  const m = me();
+  const [a, b] = adultsPair();
+  const list = E.votableChores(state);
+  const votes = state.prefs?.[m.id] || {};
+  const todo = list.filter((c) => !votes[c.id]);
+  const c = todo[0];
+  const done = list.length - todo.length;
+  const left = a; const right = b;
+  const hint = (k, text, color, pos) => h('div', { 'data-hint': k, style: `position:absolute;${pos};padding:6px 12px;border-radius:12px;border:3px solid ${color};color:${color};font-weight:800;font-size:18px;opacity:0;transform:rotate(${k === 'left' ? -12 : k === 'right' ? 12 : 0}deg);background:var(--card)` }, text);
+
+  const card = h('div', { class: 'card', style: 'position:relative;touch-action:none;user-select:none;-webkit-user-select:none;min-height:330px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;cursor:grab' },
+    hint('left', left.name, col(left.color), 'top:18px;left:16px'),
+    hint('right', right.name, col(right.color), 'top:18px;right:16px'),
+    hint('up', 'Les deux', 'var(--accent)', 'bottom:18px;left:50%;margin-left:-50px;width:100px'),
+    h('div', { style: 'font-size:72px' }, c.icon),
+    h('div', { class: 'title2' }, c.title),
+    h('div', { class: 'muted' }, `${E.frequencyText(c)} · ${c.duration} min`),
+    c.rooms?.length ? h('div', { class: 'small muted' }, c.rooms.join(' · ')) : null);
+  queueMicrotask(() => attachSwipe(card, () => vote(c.id, left.id), () => vote(c.id, right.id), () => vote(c.id, 'both')));
+
+  const btn = (m2, label, value, extra = '') => h('button', {
+    style: `flex:1;padding:14px 6px;border-radius:18px;font-weight:700;background:${m2 ? col(m2.color) + '22' : 'var(--accent-soft)'};color:${m2 ? col(m2.color) : 'var(--accent)'};${extra}`,
+    onclick: () => vote(c.id, value),
+  }, label);
+
+  return h('div', { class: 'app stack' },
+    h('div', { class: 'center', style: 'margin-top:12px' },
+      h('div', { class: 'title2' }, 'Qui préfère faire quoi ?'),
+      h('div', { class: 'small muted', style: 'margin-top:4px' }, `Glisse à gauche pour ${left.name}, à droite pour ${right.name}, vers le haut pour les deux.`)),
+    h('div', { class: 'progress' }, h('div', { style: `width:${(done / list.length) * 100}%` })),
+    h('div', { class: 'small muted center' }, `${done + 1} / ${list.length}`),
+    card,
+    h('div', { class: 'row' },
+      btn(left, `← ${left.name}`, left.id),
+      btn(null, '↑ Les deux', 'both'),
+      btn(right, `${right.name} →`, right.id)),
+    h('div', { class: 'row' },
+      (ui.voteStack || []).length ? h('button', { class: 'ghost-btn', onclick: undoVote }, '↩︎ Retour') : null,
+      h('button', { class: 'ghost-btn', onclick: () => { ui.skipVote = true; render(); } }, 'Plus tard')),
+    h('div', { class: 'tiny muted center' }, `Tes choix restent secrets jusqu’à ce que ${partner()?.name || 'l’autre'} ait fini les siens.`));
+}
+
+function prefsResultSheet(s) {
+  const sum = s.summary || {};
+  const byId = Object.fromEntries(state.chores.map((c) => [c.id, c]));
+  const group = (title, sub, ids, owner) => (ids?.length ? h('div', { class: 'card' },
+    h('div', { class: 'bold' }, title), h('div', { class: 'small muted', style: 'margin-bottom:6px' }, sub),
+    ids.map((id) => byId[id]).filter(Boolean).map((c) => h('div', { class: 'list-row' },
+      h('span', { style: 'font-size:20px' }, c.icon), h('div', { class: 'grow' }, c.title),
+      owner ? h('span', { class: 'small bold', style: `color:${col(member(c.ownerId)?.color)}` }, member(c.ownerId)?.name || '') : null))) : null);
+  return sheetFrame('Vos choix sont faits 🎉', h('div', { class: 'stack' },
+    h('div', { class: 'muted center' }, 'Les tâches de la semaine ont été réparties selon vos préférences.'),
+    group('Chacun la sienne', 'Vous étiez d’accord : toujours la même personne.', sum.fixed, true),
+    group('À deux', 'L’un, l’autre ou ensemble.', sum.together, false),
+    group('Plutôt une personne', 'Elle passe en priorité, l’autre prend le relais si besoin.', sum.preferred, true),
+    group('Pas d’accord : à deux', 'Vos choix étaient différents : l’un, l’autre ou ensemble.', sum.disagree, false),
+    h('button', { class: 'primary-btn', onclick: closeSheet }, 'Voir mes tâches')));
+}
+
 // ============ Écran de connexion ============
 
 ui.login = { email: localStorage.getItem('ff-email') || '', password: '', error: '', busy: false, info: '' };
@@ -1099,6 +1376,7 @@ function render() {
   const auth = Sync.authState();
   if (auth === 'loading') { root.replaceChildren(splash()); return; }
   if (auth === 'signedOut') { root.replaceChildren(loginScreen()); return; }
+  if (needsVote() && !ui.sheet) { root.replaceChildren(swipeScreen()); return; }
   const sheetScroll = document.getElementById('sheet')?.scrollTop || 0;
   const pageScroll = window.scrollY;
   let screen;

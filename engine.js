@@ -47,18 +47,18 @@ export function seed() {
   const viderLV = c('Vider lave-vaisselle', '🍴', 10, { times: 2 });
   // Linge
   const machines = c('Lancer les machines', '🧺', 10, { times: 3 });
-  const blanc = c('Machine de Blanc', '⚪', 10, { freq: 'days', days: [6] });
+  const blanc = c('Machine de Blanc', '⚪', 10, { freq: 'days', days: [6], active: false });
   const etendre = c('Étendre ou sécher le linge', '👕', 15, { freq: 'sameAsAfter', afterId: machines.id });
   const plier = c('Plier le linge', '👚', 20, { times: 2 });
   const rangerVet = c('Ranger les vêtements', '🗄️', 15, { freq: 'sameAsAfter', afterId: plier.id });
   const draps = c('Changer les draps', '🛏️', 30, { effort: 2, freq: 'everyNWeeks', days: [6] });
   // Ménage
   const robot = c('Préparation pour Aspirateur Robot', '🤖', 10, { times: 2 });
-  const aspi = c("Passer l'aspirateur", '🧹', 30, { effort: 2 });
-  const sols = c('Laver les sols', '🪣', 30, { effort: 2, freq: 'sameAsAfter', afterId: aspi.id });
+  const lancerRobot = { ...c("Lancer l'aspirateur robot", '▶️', 5, { freq: 'sameAsAfter', afterId: robot.id, samePerson: true }), id: 'lancer-robot' };
+  const aspi = c('Aspirer et laver les sols', '🧽', 40, { effort: 2 });
   const sdb = c('Nettoyer la salle de bain', '🛁', 40, { effort: 3 });
   const wc = c('Nettoyer les toilettes', '🚽', 15, { effort: 2, times: 2 });
-  const poussiere = c('Faire les poussières', '🪶', 10, { times: 3, rooms: ['Pièce à vivre', 'Bureau', 'Chambre'] });
+  const poussiere = c('Faire les poussières', '🪶', 45, { times: 1, rooms: ['Salon', 'Bureau', 'Chambres', 'Salle à manger'], roomOffset: 0 });
   const pieces = c('Ranger les pièces de vie', '🛋️', 15, { freq: 'daily' });
   const poubelles = c('Sortir les poubelles', '🗑️', 10, { freq: 'everyNWeeks', days: [1] });
   const jardin = c('Entretenir le jardin', '🌿', 60, { effort: 3, freq: 'monthly', days: [5] });
@@ -69,13 +69,16 @@ export function seed() {
   const decheterie = c('Déchèterie', '♻️', 45, { effort: 2, freq: 'sameAsAfter', afterId: tonte.id, samePerson: true });
   const voitures = c('Nettoyer les voitures', '🚗', 60, { effort: 2, freq: 'monthly', days: [5], monthInterval: 2, monthOffset: 1 });
 
+  const bains = bathChores(rose, emma);
+
   return {
     version: 2,
+    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres'],
     members: [alex, flo, rose, emma],
     commitments,
-    chores: [menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
+    chores: [...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
       machines, blanc, etendre, plier, rangerVet, draps,
-      robot, aspi, sols, sdb, wc, poussiere, pieces, poubelles, jardin, grandeCuisine,
+      robot, lancerRobot, aspi, sdb, wc, poussiere, pieces, poubelles, jardin, grandeCuisine,
       plantes, tonte, decheterie, voitures],
     planned: {},          // id -> tâche planifiée
     notes: {},            // id -> note ponctuelle
@@ -193,19 +196,29 @@ export function reliefLevel(member, date) {
 const DAY_START = hm(7);
 const DAY_END = hm(22);
 
+/** Qui a fait quoi ces 4 dernières semaines (par tâche), et qui l'a fait en dernier. */
 export function history(state, weekStart) {
   const from = dayKey(addDays(weekStart, -28));
   const to = dayKey(weekStart);
-  const result = {};
-  for (const t of Object.values(state.planned)) {
-    if (!t.done || t.date < from || t.date >= to) continue;
-    const who = t.memberId ? [t.memberId] : t.sharedIds || [];
-    for (const m of who) {
-      result[t.title] ??= {};
-      result[t.title][m] = (result[t.title][m] || 0) + 1;
+  const counts = {};
+  const last = {};   // choreId -> { date, memberId }
+  const note = (choreId, date, members) => {
+    for (const m of members) {
+      counts[choreId] ??= {};
+      counts[choreId][m] = (counts[choreId][m] || 0) + 1;
     }
+    if (members.length === 1 && (!last[choreId] || last[choreId].date < date)) last[choreId] = { date, memberId: members[0] };
+  };
+  for (const t of Object.values(state.planned)) {
+    if (!t.done || t.moved || t.date < from || t.date >= to) continue;
+    note(t.choreId, t.date, t.doneBy ? [t.doneBy] : t.memberId ? [t.memberId] : t.sharedIds || []);
   }
-  return result;
+  // "Dernière fois" indiquée à la main
+  for (const [choreId, log] of Object.entries(state.doneLogs || {})) {
+    const d = (log.date || '').slice(0, 10);
+    if (d >= from && d < to && log.memberId) note(choreId, d, [log.memberId]);
+  }
+  return { counts, last };
 }
 
 export function plan(state, weekStart) {
@@ -253,13 +266,16 @@ export function plan(state, weekStart) {
   const occ = [];
   for (const chore of state.chores) {
     if (!chore.active) continue;
-    const parent = chore.afterId ? choreById[chore.afterId] : null;
+    // remonte la chaîne « dans la foulée » jusqu'à la tâche qui a son propre rythme
+    let parent = chore.afterId ? choreById[chore.afterId] : null;
+    for (let k = 0; parent && parent.freq === 'sameAsAfter' && k < 5; k++) parent = choreById[parent.afterId] || null;
+    if (parent && !parent.active) parent = null;
     const list = dayIndexes(chore, parent, wi, weekStart);
     list.forEach((i, j) => {
       let title = chore.title;
       if (chore.rooms && chore.rooms.length) {
         const n = chore.rooms.length;
-        title += ` · ${chore.rooms[(((wi * list.length + j) % n) + n) % n]}`;
+        title += ` · ${chore.rooms[((((wi - (chore.roomOffset || 0)) * list.length + j) % n) + n) % n]}`;
       }
       occ.push({
         title, icon: chore.icon, choreId: chore.id, depth: depth(chore), dayIndex: i, duration: chore.duration,
@@ -278,7 +294,7 @@ export function plan(state, weekStart) {
   const result = [];
 
   const score = (m, o) => {
-    const past = hist[o.title]?.[m] || 0;
+    const past = hist.counts[o.choreId]?.[m] || 0;
     const week = same[o.choreId]?.[m] || 0;
     const dayPenalty = Math.floor((DAY_END - DAY_START - (free[m]?.[o.dayIndex] || 0)) / 10);
     const reliefPenalty = relief(m, o.dayIndex) === 'light' ? 300 : 0;
@@ -317,6 +333,7 @@ export function plan(state, weekStart) {
     let chosen = null;
     let conflict = false;
     if (o.mode === 'together') {
+      // À deux : l'un, l'autre ou ensemble, sans alternance
       const present = pool.filter((m) => relief(m, o.dayIndex) !== 'pause');
       present.forEach((m) => take(m, o));
       result.push({ ...base, memberId: present.length === 1 ? present[0] : null, sharedIds: present.length > 1 ? present : [] });
@@ -351,14 +368,34 @@ export function plan(state, weekStart) {
 // ---------- Opérations sur l'état ----------
 
 export function tasksOn(state, key) {
-  return Object.values(state.planned).filter((t) => t.date === key)
+  return Object.values(state.planned).filter((t) => t.date === key && !t.moved)
     .sort((a, b) => (a.done - b.done) || a.title.localeCompare(b.title, 'fr'));
 }
 
 export function tasksInWeek(state, weekStart) {
   const from = dayKey(weekStart);
   const to = dayKey(addDays(weekStart, 7));
-  return Object.values(state.planned).filter((t) => t.date >= from && t.date < to);
+  return Object.values(state.planned).filter((t) => t.date >= from && t.date < to && !t.moved);
+}
+
+/** Déplace une tâche à un autre jour. L'original reste en "trace" pour ne pas être recréé. */
+export function moveTask(state, id, newDate) {
+  const t = state.planned[id];
+  if (!t || t.date === newDate) return null;
+  const copy = { ...t, id: `${id}>${newDate}`, date: newDate, manual: true, moved: false, done: false, doneAt: null, doneBy: null };
+  t.moved = true;
+  t.manual = true;
+  state.planned[copy.id] = copy;
+  return copy;
+}
+
+/** Change la pièce d'une tâche ("Faire les poussières · Bureau"). */
+export function setRoom(state, id, room) {
+  const t = state.planned[id];
+  if (!t) return;
+  const base = t.title.split(' · ')[0];
+  t.title = room ? `${base} · ${room}` : base;
+  t.manual = true;
 }
 
 export const belongs = (t, m) => !!m && (t.memberId === m || (t.sharedIds || []).includes(m));
@@ -382,13 +419,16 @@ export function replan(state, weekStart) {
   }
   for (const t of plan(state, weekStart)) state.planned[t.id] = kept[t.id] || t;
   for (const t of Object.values(kept)) state.planned[t.id] = t;
+  applyDoneLogs(state, weekStart);
   // 8 semaines d'historique maximum
   const limit = dayKey(addDays(weekStart, -56));
   for (const id of Object.keys(state.planned)) if (state.planned[id].date < limit) delete state.planned[id];
 }
 
 export function planIfNeeded(state, weekStart) {
-  if (tasksInWeek(state, weekStart).length) return false;
+  const from = dayKey(weekStart);
+  const to = dayKey(addDays(weekStart, 7));
+  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to)) return false;
   replan(state, weekStart);
   return true;
 }
@@ -457,6 +497,268 @@ export function merge(local, remote) {
   for (const [k, log] of Object.entries(other.doneLogs || {})) {
     if (!base.doneLogs[k] || base.doneLogs[k].date < log.date) base.doneLogs[k] = log;
   }
+  // Préférences "à la Tinder" : on garde les choix de chacun, des deux côtés
+  base.prefs = { ...(other.prefs || {}), ...(base.prefs || {}) };
+  for (const [m, votes] of Object.entries(other.prefs || {})) base.prefs[m] = { ...votes, ...(base.prefs[m] || {}) };
+  base.prefsDone = { ...(other.prefsDone || {}), ...(base.prefsDone || {}) };
+  base.prefsApplied = !!(base.prefsApplied || other.prefsApplied);
   base.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
   return base;
+}
+
+// ---------- Choix des préférences (une seule fois) ----------
+
+/** Tâches proposées au vote : celles des adultes. */
+export function votableChores(state) {
+  const adults = new Set(state.members.filter((m) => m.isAdult).map((m) => m.id));
+  // tâches déjà réparties à la main (devoirs d'Emma) : hors vote
+  const kept = (c) => c.noVote || String(c.id).startsWith('devoirs-emma');
+  return state.chores.filter((c) => c.active && !kept(c) && (!c.eligible?.length || c.eligible.some((id) => adults.has(id))));
+}
+
+/**
+ * Combine les votes des deux adultes et règle chaque tâche :
+ * - même personne choisie par les deux : responsable fixe ;
+ * - "les deux" choisi par les deux : à faire ensemble ;
+ * - tout désaccord (chacun désigne l'autre, chacun se désigne, ou une personne contre "les deux") :
+ *   à faire ensemble.
+ */
+export function applyPreferences(state) {
+  const [a, b] = state.members.filter((m) => m.isAdult);
+  if (!a || !b) return null;
+  const va = state.prefs?.[a.id] || {};
+  const vb = state.prefs?.[b.id] || {};
+  const summary = { fixed: [], together: [], disagree: [], preferred: [] };
+  for (const c of votableChores(state)) {
+    const x = va[c.id];
+    const y = vb[c.id];
+    if (!x && !y) continue;
+    if (x && y && x === y) {
+      if (x === 'both') { c.mode = 'together'; c.ownerId = null; summary.together.push(c); }
+      else { c.mode = 'fixed'; c.ownerId = x; summary.fixed.push(c); }
+    } else if (x && y) {
+      c.mode = 'together'; c.ownerId = null; summary.disagree.push(c);
+    } else {
+      const only = x || y;
+      if (only === 'both') { c.mode = 'together'; c.ownerId = null; summary.together.push(c); }
+      else { c.mode = 'preferred'; c.ownerId = only; summary.preferred.push(c); }
+    }
+  }
+  state.prefsApplied = true;
+  return summary;
+}
+
+
+// ---------- "Dernière fois" ----------
+
+/** Coche les tâches de la semaine déjà faites d'après la "dernière fois" indiquée. */
+export function applyDoneLogs(state, weekStart) {
+  const from = dayKey(weekStart);
+  const to = dayKey(addDays(weekStart, 7));
+  const choreById = Object.fromEntries(state.chores.map((c) => [c.id, c]));
+  for (const [choreId, log] of Object.entries(state.doneLogs || {})) {
+    const d = (log.date || '').slice(0, 10);
+    if (d < from || d >= to) continue;
+    const chore = choreById[choreId];
+    // rythmes longs : la passe de la semaine compte comme faite ; sinon, seulement le même jour
+    const wholeWeek = chore && ['everyNWeeks', 'monthly'].includes(chore.freq);
+    for (const t of Object.values(state.planned)) {
+      if (t.choreId !== choreId || t.moved || t.done || t.date < from || t.date >= to) continue;
+      if (!wholeWeek && t.date !== d) continue;
+      if (t.date > d && !wholeWeek) continue;
+      t.done = true;
+      t.doneAt = log.date;
+      t.doneBy = log.memberId || null;
+      if (log.memberId) { t.memberId = log.memberId; t.sharedIds = []; }
+    }
+  }
+}
+
+/**
+ * Enregistre la dernière fois qu'une tâche a été faite.
+ * Pour les rythmes "toutes les N semaines" et "tous les N mois", le calendrier repart de cette date.
+ */
+export function recordLastDone(state, choreId, dateKeyStr, memberId) {
+  const chore = state.chores.find((c) => c.id === choreId);
+  state.doneLogs ??= {};
+  state.doneLogs[choreId] = { date: `${dateKeyStr}T12:00:00`, memberId: memberId || null };
+  if (!chore) return;
+  const date = parseDay(dateKeyStr);
+  if (chore.freq === 'everyNWeeks') {
+    const n = Math.max(1, chore.weekInterval || 2);
+    chore.weekOffset = ((weekIndex(state, date) % n) + n) % n;
+  }
+  if (chore.freq === 'monthly' && (chore.monthInterval || 1) > 1) {
+    const n = chore.monthInterval;
+    const monthNumber = date.getFullYear() * 12 + date.getMonth();
+    chore.monthOffset = ((monthNumber % n) + n) % n;
+  }
+}
+
+// ---------- Bains des filles ----------
+
+function bathChores(rose, emma) {
+  const base = { effort: 1, freq: 'days', times: 1, weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'together', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+  const list = [];
+  // Rose : tous les 2 ou 3 jours (mardi, jeudi, dimanche)
+  if (rose) list.push({ ...base, id: 'bain-rose', title: 'Bain de Rose', icon: '🛁', duration: 20, days: [1, 3, 6] });
+  // Emma : lundi, mercredi, vendredi
+  if (emma) list.push({ ...base, id: 'bain-emma', title: "Douche d'Emma", icon: '🚿', duration: 20, days: [0, 2, 4] });
+  return list;
+}
+
+/** Ajoute une seule fois les bains aux foyers existants. Renvoie true si l'état a changé. */
+export function addBaths(state) {
+  state.extras ??= [];
+  if (state.extras.includes('bains')) return false;
+  const kid = (n) => state.members.find((m) => m.name === n);
+  const have = new Set(state.chores.map((c) => c.id));
+  for (const c of bathChores(kid('Rose'), kid('Emma'))) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('bains');
+  return true;
+}
+
+/** Aspirateur laveur : aspirateur + serpillière en une tâche, et lancement du robot. */
+export function addVacuumWasher(state) {
+  state.extras ??= [];
+  if (state.extras.includes('aspi-laveur')) return false;
+  const byTitle = (t) => state.chores.find((c) => c.title === t);
+  const aspi = byTitle("Passer l'aspirateur");
+  if (aspi) { aspi.title = 'Aspirer et laver les sols'; aspi.icon = '🧽'; aspi.duration = Math.max(aspi.duration, 40); }
+  const sols = byTitle('Laver les sols');
+  if (sols) sols.active = false;
+  const robot = state.chores.find((c) => /robot/i.test(c.title) && c.id !== 'lancer-robot');
+  if (robot && !state.chores.some((c) => c.id === 'lancer-robot')) {
+    state.chores.push({ id: 'lancer-robot', title: "Lancer l'aspirateur robot", icon: '▶️', duration: 5, effort: 1,
+      freq: 'sameAsAfter', times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+      peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: robot.id, samePerson: true, rooms: [] });
+  }
+  state.extras.push('aspi-laveur');
+  return true;
+}
+
+/** Emma passe du bain à la douche. */
+export function emmaShower(state) {
+  state.extras ??= [];
+  if (state.extras.includes('douche-emma')) return false;
+  const c = state.chores.find((x) => x.id === 'bain-emma');
+  if (c && c.title === "Bain d'Emma") { c.title = "Douche d'Emma"; c.icon = '🚿'; }
+  for (const t of Object.values(state.planned || {})) if (t.choreId === 'bain-emma' && !t.done) { t.title = "Douche d'Emma"; t.icon = '🚿'; }
+  state.extras.push('douche-emma');
+  return true;
+}
+
+// ---------- Ajouts de décembre ----------
+
+function moreChores(robotId = null, drapsId = null) {
+  const base = { effort: 1, freq: 'perWeek', times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+  return [
+    // la veille des jours de nounou (lundi, mardi, jeudi, vendredi)
+    { ...base, id: 'sac-nounou', title: 'Préparer le sac de la nounou', icon: '🎒', duration: 10, freq: 'days', days: [6, 0, 2, 3], mode: 'together' },
+    { ...base, id: 'frigo', title: 'Nettoyer le frigo', icon: '🧊', duration: 20, effort: 2, freq: 'monthly', days: [6] },
+    { ...base, id: 'four', title: 'Nettoyer le micro-ondes et le four', icon: '🔥', duration: 30, effort: 2, freq: 'monthly', days: [5], monthInterval: 1 },
+    { ...base, id: 'vider-robot', title: "Vider l'aspirateur robot", icon: '🫗', duration: 5, freq: 'sameAsAfter', afterId: robotId, samePerson: true },
+    { ...base, id: 'serviettes', title: 'Changer les serviettes', icon: '🧺', duration: 10, freq: 'everyNWeeks', weekInterval: 2, days: [5] },
+    ...towelLaundry(base, drapsId),
+  ];
+}
+
+export function addMoreChores(state) {
+  state.extras ??= [];
+  if (state.extras.includes('ajouts-1')) return false;
+  const have = new Set(state.chores.map((c) => c.id));
+  const robot = state.chores.find((c) => /robot/i.test(c.title) && c.freq !== 'sameAsAfter');
+  const drapsC = state.chores.find((c) => c.title === 'Changer les draps');
+  for (const c of moreChores(robot?.id, drapsC?.id)) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('ajouts-1');
+  return true;
+}
+
+/** Serviettes : toutes les 2 semaines, le samedi. */
+export function towelsEvery2(state) {
+  state.extras ??= [];
+  if (state.extras.includes('serviettes-2')) return false;
+  const c = state.chores.find((x) => x.id === 'serviettes');
+  if (c) Object.assign(c, { freq: 'everyNWeeks', weekInterval: 2, days: [5] });
+  state.extras.push('serviettes-2');
+  return true;
+}
+
+/** Après les serviettes : machine de blanc puis sèche-linge, par la même personne. */
+function towelLaundry(base, drapsId = null) {
+  const draps = drapsId ? [
+    { ...base, id: 'draps-blanc', title: 'Machine de blanc (draps)', icon: '⚪', duration: 10, freq: 'sameAsAfter', afterId: drapsId, samePerson: true },
+    { ...base, id: 'draps-seche', title: 'Sèche-linge (draps)', icon: '♨️', duration: 10, freq: 'sameAsAfter', afterId: 'draps-blanc', samePerson: true },
+  ] : [];
+  return [...draps,
+    { ...base, id: 'serviettes-blanc', title: 'Machine de blanc (serviettes)', icon: '⚪', duration: 10, freq: 'sameAsAfter', afterId: 'serviettes', samePerson: true },
+    { ...base, id: 'serviettes-seche', title: 'Sèche-linge (serviettes)', icon: '♨️', duration: 10, freq: 'sameAsAfter', afterId: 'serviettes-blanc', samePerson: true },
+  ];
+}
+
+export function addTowelLaundry(state) {
+  state.extras ??= [];
+  if (state.extras.includes('serviettes-machine')) return false;
+  const have = new Set(state.chores.map((c) => c.id));
+  const base = { effort: 1, times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, rooms: [] };
+  const draps = state.chores.find((c) => c.title === 'Changer les draps');
+  for (const c of towelLaundry(base, draps?.id)) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('serviettes-machine');
+  return true;
+}
+
+/** La machine de blanc se fait avec les draps et les serviettes : plus de machine hebdo à part. */
+export function blancWithLinen(state) {
+  state.extras ??= [];
+  if (state.extras.includes('blanc-unique')) return false;
+  const c = state.chores.find((x) => x.title === 'Machine de Blanc' && x.freq !== 'sameAsAfter');
+  if (c) c.active = false;
+  state.extras.push('blanc-unique');
+  return true;
+}
+
+// ---------- Devoirs d'Emma ----------
+
+function homework(floId, alexId) {
+  const base = { icon: '📚', duration: 20, effort: 1, freq: 'days', times: 1, weekInterval: 2, weekOffset: 0, monthInterval: 1,
+    monthOffset: 0, peakMonths: [], eligible: [], active: true, mode: 'fixed', noVote: true, afterId: null, samePerson: false, rooms: [] };
+  const list = [];
+  // lundi, mardi, jeudi : Florence
+  if (floId) list.push({ ...base, id: 'devoirs-emma-flo', title: "Devoirs d'Emma", days: [0, 1, 3], ownerId: floId });
+  // mercredi, dimanche : Alexandre
+  if (alexId) list.push({ ...base, id: 'devoirs-emma-alex', title: "Devoirs d'Emma", days: [2, 6], ownerId: alexId });
+  return list;
+}
+
+export function addHomework(state) {
+  state.extras ??= [];
+  if (state.extras.includes('devoirs-emma')) return false;
+  const who = (n) => state.members.find((m) => m.name === n)?.id;
+  const have = new Set(state.chores.map((c) => c.id));
+  for (const c of homework(who('Florence'), who('Alexandre'))) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('devoirs-emma');
+  return true;
+}
+
+/** Poussières : une pièce par semaine, Salon → Bureau → Chambres → Salle à manger, à partir du lundi 7 décembre 2026. */
+export function dustRotation(state) {
+  state.extras ??= [];
+  if (state.extras.includes('poussieres-4')) return false;
+  const c = state.chores.find((x) => x.title === 'Faire les poussières');
+  if (c) Object.assign(c, { freq: 'perWeek', times: 1, duration: 45, rooms: ['Salon', 'Bureau', 'Chambres', 'Salle à manger'],
+    roomOffset: weekIndex(state, new Date(2026, 11, 7)) });
+  state.extras.push('poussieres-4');
+  return true;
+}
+
+export function roomsPlural(state) {
+  state.extras ??= [];
+  if (state.extras.includes('chambres')) return false;
+  const c = state.chores.find((x) => x.title === 'Faire les poussières');
+  if (c?.rooms) c.rooms = c.rooms.map((r) => (r === 'Chambre' ? 'Chambres' : r));
+  state.extras.push('chambres');
+  return true;
 }
