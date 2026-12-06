@@ -677,7 +677,7 @@ function renderSettings() {
         h('input', { type: 'file', accept: 'application/json', style: 'display:none', onchange: importData })),
       h('button', { class: 'danger-btn', style: 'margin-top:8px', onclick: () => { if (confirm('Tout remettre à zéro sur cet iPhone ?')) { state = E.seed(); commit(); } } }, 'Remettre à zéro')),
 
-    h('div', { class: 'tiny muted center' }, 'FamilyFlow · web app'));
+    h('div', { class: 'tiny muted center' }, `FamilyFlow · ${APP_VERSION}`));
 }
 
 function commitmentRow(c) {
@@ -1910,6 +1910,8 @@ function render() {
 
 // ============ Démarrage ============
 
+const APP_VERSION = 'version 32 · météo';
+
 applyTheme();
 const params = new URLSearchParams(location.search);
 if (params.has('foyer')) history.replaceState(null, '', location.pathname);
@@ -1927,4 +1929,10 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  // nouvelle version installée : on recharge une fois pour l'afficher
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+}
