@@ -56,8 +56,8 @@ export function seed() {
   const robot = c('Préparation pour Aspirateur Robot', '🤖', 10, { times: 2 });
   const lancerRobot = { ...c("Lancer l'aspirateur robot", '▶️', 5, { freq: 'sameAsAfter', afterId: robot.id, samePerson: true }), id: 'lancer-robot' };
   const aspi = c('Aspirer et laver les sols', '🧽', 40, { effort: 2 });
-  const sdb = c('Nettoyer la salle de bain', '🛁', 40, { effort: 3 });
-  const wc = c('Nettoyer les toilettes', '🚽', 15, { effort: 2, times: 2 });
+  const sdb = c('Nettoyer la salle de bain du RDC', '🛁', 40, { effort: 3 });
+  const wc = c('Nettoyer les toilettes du RDC', '🚽', 15, { effort: 2, times: 1 });
   const poussiere = c('Faire les poussières', '🪶', 45, { times: 1, rooms: ['Salon', 'Bureau', 'Chambres', 'Salle à manger'], roomOffset: 0 });
   const pieces = c('Ranger les pièces de vie', '🛋️', 15, { freq: 'daily' });
   const poubelles = c('Sortir les poubelles', '🗑️', 10, { freq: 'everyNWeeks', days: [1] });
@@ -73,10 +73,11 @@ export function seed() {
 
   return {
     version: 2,
-    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1'],
+    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1', 'rdc-etage', 'wc-1'],
+    duesDone: false,
     members: [alex, flo, rose, emma],
     commitments,
-    chores: [...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
+    chores: [...upstairs([sdb, wc]), ...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
       machines, blanc, etendre, plier, rangerVet, draps,
       robot, lancerRobot, aspi, sdb, wc, poussiere, pieces, poubelles, jardin, grandeCuisine,
       plantes, tonte, decheterie, voitures],
@@ -84,6 +85,9 @@ export function seed() {
     notes: {},            // id -> note ponctuelle
     deletedNotes: {},     // id -> true (pour la synchro)
     meals: {},            // "AAAA-MM-JJ|lunch" -> plat
+    dishes: {},           // plat -> ingrédients
+    periods: [],          // vacances et invités
+    thanks: {},           // petits mercis
     doneLogs: {},         // choreId -> { date, memberId }
     rotationAnchor: dayKey(startOfWeek(new Date())),
     updatedAt: 0,
@@ -113,9 +117,10 @@ export function dayIndexes(chore, parent, weekIndex, weekStart) {
         const d = addDays(weekStart, i);
         const month = d.getMonth() + 1;
         const weekOfMonth = Math.floor((d.getDate() - 1) / 7);
-        if ((chore.peakMonths || []).includes(month)) return weekOfMonth === 0 || weekOfMonth === 2;
+        const wk = Math.min(3, chore.monthWeek || 0); // 1er, 2e, 3e ou 4e jour choisi du mois
+        if ((chore.peakMonths || []).includes(month)) return weekOfMonth === wk || weekOfMonth === (wk + 2) % 4;
         const monthNumber = d.getFullYear() * 12 + month - 1;
-        return weekOfMonth === 0 && (((monthNumber - (chore.monthOffset || 0)) % n) + n) % n === 0;
+        return weekOfMonth === wk && (((monthNumber - (chore.monthOffset || 0)) % n) + n) % n === 0;
       });
     }
     default: { // perWeek
@@ -150,7 +155,8 @@ export function frequencyText(chore) {
     case 'days': return days || 'Aucun jour';
     case 'everyNWeeks': return `${chore.weekInterval === 2 ? 'Tous les 15 jours' : `Toutes les ${chore.weekInterval} semaines`} (${days})`;
     case 'monthly':
-      return `${chore.monthInterval > 1 ? `Tous les ${chore.monthInterval} mois, le 1er ` : 'Le 1er '}${days}${chore.monthInterval > 1 ? '' : ' du mois'}${(chore.peakMonths || []).length ? ', 2 fois en saison' : ''}`;
+      const nth = ['1er', '2e', '3e', '4e'][Math.min(3, chore.monthWeek || 0)];
+      return `${chore.monthInterval > 1 ? `Tous les ${chore.monthInterval} mois, le ${nth} ` : `Le ${nth} `}${days}${chore.monthInterval > 1 ? '' : ' du mois'}${(chore.peakMonths || []).length ? ', 2 fois en saison' : ''}`;
     case 'sameAsAfter': return 'Après une autre tâche';
     default: return `${chore.times}× par semaine`;
   }
@@ -272,6 +278,7 @@ export function plan(state, weekStart) {
     if (parent && !parent.active) parent = null;
     const list = dayIndexes(chore, parent, wi, weekStart);
     list.forEach((i, j) => {
+      if (!keptDuringPeriod(state, parent || chore, chore, days[i])) return;
       let title = chore.title;
       if (chore.rooms && chore.rooms.length) {
         const n = chore.rooms.length;
@@ -378,7 +385,7 @@ export function plan(state, weekStart) {
 
 export function tasksOn(state, key) {
   return Object.values(state.planned).filter((t) => t.date === key && !t.moved)
-    .sort((a, b) => (a.done - b.done) || a.title.localeCompare(b.title, 'fr'));
+    .sort((a, b) => (a.done - b.done) || (!!b.urgent - !!a.urgent) || a.title.localeCompare(b.title, 'fr'));
 }
 
 export function tasksInWeek(state, weekStart) {
@@ -437,7 +444,7 @@ export function replan(state, weekStart) {
 export function planIfNeeded(state, weekStart) {
   const from = dayKey(weekStart);
   const to = dayKey(addDays(weekStart, 7));
-  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to)) return false;
+  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to && !t.urgent && !t.periodId)) return false;
   replan(state, weekStart);
   return true;
 }
@@ -511,6 +518,13 @@ export function merge(local, remote) {
   for (const [m, votes] of Object.entries(other.prefs || {})) base.prefs[m] = { ...votes, ...(base.prefs[m] || {}) };
   base.prefsDone = { ...(other.prefsDone || {}), ...(base.prefsDone || {}) };
   base.prefsApplied = !!(base.prefsApplied || other.prefsApplied);
+  base.duesDone = !!(base.duesDone || other.duesDone);
+  const pids = new Set((base.periods || []).map((p) => p.id));
+  base.periodsGone = [...new Set([...(base.periodsGone || []), ...(other.periodsGone || [])])];
+  base.periods = [...(base.periods || []), ...(other.periods || []).filter((p) => !pids.has(p.id))].filter((p) => !base.periodsGone.includes(p.id));
+  base.dishes = { ...(other.dishes || {}), ...(base.dishes || {}) };
+  base.thanks = { ...(other.thanks || {}), ...(base.thanks || {}) };
+  for (const [k, v] of Object.entries(other.thanks || {})) if (v.seen && base.thanks[k]) base.thanks[k].seen = true;
   base.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
   return base;
 }
@@ -778,4 +792,184 @@ export function rebalanceOnce(state) {
   if (state.extras.includes('equilibre-1')) return false;
   state.extras.push('equilibre-1');
   return true;
+}
+
+// ---------- Prochaines échéances ----------
+
+const weekdayIndex = (d) => (d.getDay() + 6) % 7;
+
+/** Tâches non quotidiennes dont on peut choisir la prochaine date. */
+export function dueChores(state) {
+  return state.chores.filter((c) => c.active && (c.freq === 'everyNWeeks' || c.freq === 'monthly' || (c.freq === 'perWeek' && (c.times || 1) === 1)));
+}
+
+/** Prochaine date prévue d'une tâche à partir d'aujourd'hui (ou de from). */
+export function nextOccurrence(state, chore, from = today()) {
+  const byId = Object.fromEntries(state.chores.map((c) => [c.id, c]));
+  let parent = chore.afterId ? byId[chore.afterId] : null;
+  for (let k = 0; parent && parent.freq === 'sameAsAfter' && k < 5; k++) parent = byId[parent.afterId] || null;
+  const start = startOfWeek(from);
+  for (let w = 0; w < 60; w++) {
+    const ws = addDays(start, w * 7);
+    for (const i of dayIndexes(chore, parent, weekIndex(state, ws), ws)) {
+      const d = addDays(ws, i);
+      if (dayKey(d) >= dayKey(from)) return dayKey(d);
+    }
+  }
+  return null;
+}
+
+/** Cale le rythme d'une tâche pour que la prochaine fois tombe à cette date. */
+export function setNextDue(state, choreId, dateKeyStr) {
+  const c = state.chores.find((x) => x.id === choreId);
+  if (!c) return;
+  const d = parseDay(dateKeyStr);
+  if (c.freq === 'everyNWeeks') {
+    const n = Math.max(1, c.weekInterval || 2);
+    c.weekOffset = ((weekIndex(state, d) % n) + n) % n;
+    c.days = [weekdayIndex(d)];
+  } else if (c.freq === 'monthly') {
+    const n = Math.max(1, c.monthInterval || 1);
+    const monthNumber = d.getFullYear() * 12 + d.getMonth();
+    c.monthOffset = ((monthNumber % n) + n) % n;
+    c.days = [weekdayIndex(d)];
+    c.monthWeek = Math.min(3, Math.floor((d.getDate() - 1) / 7));
+  } else if (c.freq === 'perWeek') {
+    // une fois par semaine : le même jour chaque semaine
+    c.freq = 'days';
+    c.days = [weekdayIndex(d)];
+  }
+}
+
+// ---------- Urgences ----------
+
+/**
+ * Ajoute une tâche urgente pour un jour donné.
+ * who : id d'un membre, 'both' (à deux) ou 'auto' (la personne la moins chargée ce jour-là).
+ */
+export function addUrgent(state, { choreId = null, title = '', icon = '🚨', date, who = 'auto' }) {
+  planIfNeeded(state, startOfWeek(parseDay(date)));
+  const chore = choreId ? state.chores.find((c) => c.id === choreId) : null;
+  const adults = state.members.filter((m) => m.isAdult).map((m) => m.id);
+  let memberId = null;
+  let sharedIds = [];
+  if (who === 'both') sharedIds = adults;
+  else if (who === 'auto') {
+    const load = (m) => tasksOn(state, date).filter((t) => !t.done && belongs(t, m)).length;
+    memberId = [...adults].sort((a, b) => load(a) - load(b))[0] || null;
+  } else memberId = who;
+  const name = chore ? chore.title : title.trim() || 'Urgence';
+  const id = `urgent|${chore?.id || 'libre'}|${date}|${Date.now().toString(36)}`;
+  state.planned[id] = { id, choreId: chore?.id || 'urgent-libre', title: name, icon: chore?.icon || icon, date, duration: 0,
+    memberId, sharedIds, done: false, doneAt: null, doneBy: null, manual: true, conflict: false, urgent: true };
+  return state.planned[id];
+}
+
+/** Urgences pas encore faites, jusqu'à aujourd'hui inclus (les oubliées d'hier restent visibles). */
+export function pendingUrgent(state, key = dayKey(today())) {
+  return Object.values(state.planned).filter((t) => t.urgent && !t.done && !t.moved && t.date <= key)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// ---------- RDC et étage ----------
+
+const FLOORS = { 'Nettoyer la salle de bain': "Nettoyer la salle de bain de l'étage", 'Nettoyer les toilettes': "Nettoyer les toilettes de l'étage" };
+
+/** Copie « étage » des tâches du RDC, au même rythme. */
+function upstairs(list) {
+  return list.map((c) => {
+    const base = c.title.replace(/ du RDC$/, '');
+    return { ...c, id: `${c.id}-etage`, title: FLOORS[base] || `${base} (étage)`, days: [...(c.days || [])], rooms: [...(c.rooms || [])] };
+  });
+}
+
+export function splitFloors(state) {
+  state.extras ??= [];
+  if (state.extras.includes('rdc-etage')) return false;
+  for (const base of Object.keys(FLOORS)) {
+    const c = state.chores.find((x) => x.title === base);
+    if (!c) continue;
+    c.title = `${base} du RDC`;
+    if (!state.chores.some((x) => x.id === `${c.id}-etage`)) state.chores.push(...upstairs([c]));
+  }
+  state.extras.push('rdc-etage');
+  return true;
+}
+
+/** Toilettes : 1 fois par semaine (RDC et étage). */
+export function toiletsWeekly(state) {
+  state.extras ??= [];
+  if (state.extras.includes('wc-1')) return false;
+  for (const c of state.chores) if (/^Nettoyer les toilettes/.test(c.title) && c.freq === 'perWeek') c.times = 1;
+  state.extras.push('wc-1');
+  return true;
+}
+
+// ---------- Vacances et invités ----------
+
+export const PERIOD_KINDS = {
+  away: { icon: '🧳', name: 'Partis en vacances', text: 'Aucune tâche à la maison.' },
+  home: { icon: '🏖️', name: 'Vacances à la maison', text: 'Seul le quotidien reste : repas, vaisselle, cuisine, rangement, bains. Pas de devoirs ni de sac de nounou.' },
+  guests: { icon: '🥂', name: 'Invités', text: 'Le quotidien seulement. Le lendemain du départ : draps, linge et sols.' },
+};
+
+const SCHOOL = (id) => String(id).startsWith('devoirs-emma') || id === 'sac-nounou';
+
+/** Nombre de passages par semaine d'une tâche (pour savoir si elle fait partie du quotidien). */
+function perWeekCount(c) {
+  if (c.freq === 'daily') return 7;
+  if (c.freq === 'days') return (c.days || []).length;
+  if (c.freq === 'perWeek') return c.times || 1;
+  return 0;
+}
+
+export function periodOn(state, date) {
+  const k = typeof date === 'string' ? date : dayKey(date);
+  return (state.periods || []).find((p) => p.from <= k && k <= p.to) || null;
+}
+
+/** La tâche est-elle gardée ce jour-là, selon le mode vacances ou invités ? */
+function keptDuringPeriod(state, root, chore, day) {
+  const p = periodOn(state, day);
+  if (!p) return true;
+  if (p.kind === 'away') return false;
+  if (SCHOOL(chore.id) || SCHOOL(root.id)) return p.kind === 'guests';
+  return perWeekCount(root) >= 3;
+}
+
+/** Ajoute une période et, pour des invités, les tâches du lendemain de leur départ. */
+export function addPeriod(state, { kind, from, to }) {
+  state.periods ??= [];
+  const id = `p${Date.now().toString(36)}`;
+  state.periods.push({ id, kind, from, to });
+  if (kind === 'guests') {
+    const after = dayKey(addDays(parseDay(to), 1));
+    const adults = state.members.filter((m) => m.isAdult).map((m) => m.id);
+    const extra = [
+      ['Changer les draps des invités', '🛏️'], ['Machine de blanc (invités)', '⚪'], ['Sèche-linge (invités)', '♨️'],
+      ['Aspirer et laver les sols', '🧽'], ['Nettoyer la salle de bain des invités', '🛁'],
+    ];
+    extra.forEach(([title, icon], i) => {
+      const tid = `${id}|${after}|${i}`;
+      state.planned[tid] = { id: tid, choreId: `invites-${i}`, title, icon, date: after, duration: 0, memberId: null,
+        sharedIds: adults, done: false, doneAt: null, doneBy: null, manual: true, conflict: false, periodId: id };
+    });
+  }
+  return id;
+}
+
+export function removePeriod(state, id) {
+  state.periods = (state.periods || []).filter((p) => p.id !== id);
+  (state.periodsGone ??= []).push(id);
+  for (const [k, t] of Object.entries(state.planned)) if (t.periodId === id && !t.done) delete state.planned[k];
+}
+
+/** Termine une période plus tôt (dernier jour = hier) ; les tâches d'après invités passent à aujourd'hui. */
+export function endPeriodNow(state, id) {
+  const p = (state.periods || []).find((x) => x.id === id);
+  if (!p) return;
+  const t0 = dayKey(today());
+  p.to = dayKey(addDays(today(), -1));
+  if (p.to < p.from) state.periods = state.periods.filter((x) => x.id !== id);
+  for (const t of Object.values(state.planned)) if (t.periodId === id && !t.done) t.date = t0;
 }

@@ -24,8 +24,8 @@ let state = loadState();
 
 /** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
 function withBaths() {
-  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state);
-  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb) return false;
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc) return false;
   const ws = E.startOfWeek(new Date());
   if (Object.keys(state.planned || {}).length) {
     E.replan(state, ws);
@@ -282,8 +282,9 @@ function renderHome() {
   const m = me();
   const p = partner();
   const mine = tasks.filter((t) => !t.done && E.belongs(t, m?.id));
-  const solo = (id) => tasks.filter((t) => id && t.memberId === id);
-  const together = tasks.filter((t) => (t.sharedIds || []).length);
+  const regular = tasks.filter((t) => !(t.urgent && !t.done)); // les urgences ont leur carte
+  const solo = (id) => regular.filter((t) => id && t.memberId === id);
+  const together = regular.filter((t) => (t.sharedIds || []).length);
   const orphans = tasks.filter((t) => !t.done && (t.conflict || E.isUnassigned(t))).length;
   const s = season();
 
@@ -312,8 +313,16 @@ function renderHome() {
           h('div', { class: 'title3' }, mine.length
             ? `${mine.length} tâche${mine.length > 1 ? 's' : ''}`
             : 'Rien pour toi, profite')),
+        h('button', { class: 'round-btn', 'aria-label': 'Urgence', style: 'margin-right:8px', onclick: () => openSheet({ type: 'urgent' }) }, '🚨'),
         h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
       reliefBanner(m)),
+
+    periodBanner(key),
+    thanksCards(),
+    sundayCard(now),
+    swapCards(),
+    urgentCard(key),
+    tasks.length && done === tasks.length ? tomorrowCard(now) : null,
 
     waitingForPartner() ? h('div', { class: 'card tight row' }, h('span', { style: 'font-size:22px' }, '⏳'),
       h('div', { class: 'small' }, `Tes choix sont enregistrés. La répartition se fera dès que ${partner().name} aura fait les siens.`)) : null,
@@ -322,6 +331,7 @@ function renderHome() {
 
     taskSection('Mes tâches', m, solo(m?.id), "Rien pour toi aujourd'hui"),
     p ? taskSection(`Tâches de ${p.name}`, p, solo(p.id), `Rien pour ${p.name} aujourd'hui`) : null,
+    thanksButton(key, m, p, tasks),
     together.length ? taskSection('Ensemble', null, together, '') : null,
 
     h('button', { class: 'ghost-btn', onclick: () => { ui.tab = 'planning'; ui.day = key; ui.week = E.startOfWeek(now); render(); } },
@@ -384,7 +394,8 @@ function taskRow(t, showPerson = true) {
     }, t.done ? '✓' : ''),
     h('div', { class: 'icon' }, t.icon),
     h('button', { class: 'label', style: 'text-align:left', onclick: () => openSheet({ type: 'task', id: t.id }) },
-      h('div', { class: 'name' }, t.title),
+      h('div', { class: 'name' }, t.urgent && !t.done ? h('span', { class: 'urgent-tag' }, 'URGENT') : null, t.title),
+      t.swap && !t.done && !t.swap.answer ? h('div', { class: 'tiny', style: 'color:var(--accent)' }, `🔄 Demandée à ${member(t.swap.to)?.name || ''}`) : null,
       showPerson || warn
         ? h('div', { class: `sub${warn ? ' warn' : ''}` }, t.conflict ? `${taskLabel(t)}, journée chargée` : taskLabel(t))
         : null),
@@ -399,6 +410,8 @@ function toggleTask(id) {
   t.done = !t.done;
   t.doneAt = t.done ? new Date().toISOString() : null;
   t.doneBy = t.done ? (me()?.id || null) : null;
+  // une urgence faite compte comme la dernière fois : le rythme repart de là
+  if (t.done && t.urgent && state.chores.some((c) => c.id === t.choreId)) saveLastDone(t.choreId, t.date, t.doneBy);
   if (navigator.vibrate) navigator.vibrate(10);
   commit();
 }
@@ -565,6 +578,7 @@ function trackingView() {
           h('div', { class: 'bold' }, x.chore.title),
           h('div', { class: 'small', style: `color:${colors[x.level]}` }, since, who ? h('span', { class: 'muted' }, ` · ${who}`) : null),
           h('div', { class: 'gauge' }, h('div', { style: `width:${fill * 100}%;background:${colors[x.level]}` }))),
+        h('button', { class: 'round-btn', 'aria-label': 'Urgent', style: 'width:38px;height:38px;font-size:16px;margin-right:6px', onclick: () => openSheet({ type: 'urgent', choreId: x.chore.id }) }, '🚨'),
         h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'didit', choreId: x.chore.id }) }, 'Fait…'));
     })));
 }
@@ -628,12 +642,21 @@ function renderSettings() {
         if (!confirm('Recommencer le choix des préférences pour vous deux ?')) return;
         state.prefs = {}; state.prefsDone = {}; state.prefsApplied = false; ui.skipVote = false; ui.voteStack = [];
         commit();
-      } }, '💞  Refaire le choix des tâches')),
+      } }, '💞  Refaire le choix des tâches'),
+      h('button', { class: 'ghost-btn', style: 'margin-top:8px', onclick: () => openSheet({ type: 'dues' }) }, '📅  Prochaines échéances')),
 
     card('Absences et vacances',
       oneOff.map((c) => commitmentRow(c)),
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => { const k = E.dayKey(new Date()); openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Absent', kind: 'other', memberIds: [], weekdays: [], start: 0, end: 1440, rotationWeeks: [], oneOffStart: k, oneOffEnd: k, isNew: true } }); } }, '+ Ajouter une absence'),
       h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là.')),
+
+    card('Mode vacances ou invités',
+      (state.periods || []).filter((x) => x.to >= E.dayKey(new Date())).sort((a, b) => a.from.localeCompare(b.from)).map((x) => h('div', { class: 'list-row' },
+        h('span', { style: 'font-size:22px' }, E.PERIOD_KINDS[x.kind].icon),
+        h('div', { class: 'grow' }, h('div', { class: 'bold' }, E.PERIOD_KINDS[x.kind].name), h('div', { class: 'small muted' }, periodDates(x))),
+        h('button', { class: 'pill-btn', onclick: () => { if (confirm('Supprimer cette période ?')) { E.removePeriod(state, x.id); replanAround(); commit(); } } }, 'Supprimer'))),
+      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'period' }) }, '+ Vacances ou invités'),
+      h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Le planning s’allège tout seul pendant la période.')),
 
     card('Apparence',
       h('div', { class: 'field' }, h('label', null, 'Saison'),
@@ -722,6 +745,10 @@ function renderSheet() {
     case 'commitment': return commitmentSheet(s);
     case 'whoami': return whoamiSheet();
     case 'prefsResult': return prefsResultSheet(s);
+    case 'dues': return duesSheet(s);
+    case 'urgent': return urgentSheet(s);
+    case 'period': return periodSheet(s);
+    case 'dish': return dishSheet(s);
     default: return null;
   }
 }
@@ -747,6 +774,9 @@ function taskSheet(s) {
         avatar(m), h('div', { class: 'grow bold' }, m.name), t.memberId === m.id ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
       h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => assign('both') },
         avatar(null), h('div', { class: 'grow bold' }, 'Tous les deux'), (t.sharedIds || []).length ? h('span', { style: 'color:var(--accent)' }, '✓') : null)),
+    swapButton(t),
+    !t.done && !t.urgent ? h('button', { class: 'ghost-btn', style: 'color:var(--red)', onclick: () => makeUrgent(t) },
+      t.date === E.dayKey(new Date()) ? '🚨  Marquer urgent' : '🚨  Urgent : la faire aujourd’hui') : null,
     rescheduleCard(t),
     roomCard(t),
     t.title.toLowerCase().includes('liste de courses')
@@ -906,22 +936,66 @@ function menusSheet(s) {
       return h('div', { class: 'card tight' },
         h('div', { class: 'bold', style: `margin-bottom:8px;${isToday ? 'color:var(--accent)' : ''}` }, cap(fr(d, { weekday: 'long', day: 'numeric' }))),
         h('div', { class: 'row', style: 'margin-bottom:8px' }, h('span', null, '☀️'),
-          h('input', { list: 'dishes', placeholder: 'Midi (si repas à la maison)', value: state.meals[`${k}|lunch`] || '', onchange: (e) => setMeal(`${k}|lunch`, e.target.value) })),
+          h('input', { list: 'dishes', placeholder: 'Midi (si repas à la maison)', value: state.meals[`${k}|lunch`] || '', onchange: (e) => { setMeal(`${k}|lunch`, e.target.value); render(); } }),
+          ingredientsBtn(state.meals[`${k}|lunch`], s.week)),
         h('div', { class: 'row' }, h('span', null, '🌙'),
-          h('input', { list: 'dishes', placeholder: 'Dîner', value: state.meals[`${k}|dinner`] || '', onchange: (e) => setMeal(`${k}|dinner`, e.target.value) })));
+          h('input', { list: 'dishes', placeholder: 'Dîner', value: state.meals[`${k}|dinner`] || '', onchange: (e) => { setMeal(`${k}|dinner`, e.target.value); render(); } }),
+          ingredientsBtn(state.meals[`${k}|dinner`], s.week)));
     }),
-    h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'bring' }) }, '🛒  Envoyer des articles à Bring!')));
+    h('button', { class: 'primary-btn', onclick: () => openSheet({ type: 'bring', week: s.week }) }, '🛒  Courses de la semaine vers Bring!')));
+}
+
+const dishKey = (name) => String(name || '').trim().toLowerCase();
+const dishItems = (name) => state.dishes?.[dishKey(name)]?.items || [];
+
+function ingredientsBtn(name, week) {
+  if (!name) return null;
+  const n = dishItems(name).length;
+  return h('button', { class: 'pill-btn', style: `white-space:nowrap;${n ? '' : 'color:var(--accent)'}`, 'aria-label': 'Ingrédients',
+    onclick: () => openSheet({ type: 'dish', name, week }) }, n ? `🧾 ${n}` : '🧾 +');
+}
+
+function dishSheet(s) {
+  s.text ??= dishItems(s.name).join('\n');
+  const back = () => { ui.sheet = { type: 'menus', week: s.week }; render(); };
+  const save = () => {
+    const items = [...new Set(s.text.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean))];
+    state.dishes ??= {};
+    if (items.length) state.dishes[dishKey(s.name)] = { name: s.name.trim(), items };
+    else delete state.dishes[dishKey(s.name)];
+    commitSilent();
+    toast(items.length ? 'Ingrédients enregistrés' : 'Ingrédients effacés');
+    back();
+  };
+  return sheetFrame(s.name, h('div', { class: 'stack' },
+    h('div', { class: 'muted center' }, 'À noter une seule fois : la prochaine fois que ce plat est au menu, ses ingrédients partent dans la liste de courses.'),
+    h('div', { class: 'field' }, h('label', null, 'Ingrédients'),
+      h('textarea', { value: s.text, placeholder: 'Pâtes\nLardons\nCrème\nParmesan', style: 'min-height:180px', oninput: (e) => { s.text = e.target.value; } })),
+    h('div', { class: 'small muted' }, 'Un ingrédient par ligne. Laisse vide les basiques que tu as toujours (sel, huile).'),
+    h('button', { class: 'primary-btn', onclick: save }, 'Enregistrer'),
+    h('button', { class: 'ghost-btn', onclick: back }, 'Retour aux menus')), { done: save, doneLabel: 'OK' });
 }
 
 function bringSheet(s) {
   s.text ??= '';
-  const ws = E.startOfWeek(new Date());
+  const ws = s.week ? E.parseDay(s.week) : E.startOfWeek(new Date());
   const week = [];
+  const fromDishes = [];
+  const noIngr = [];
   for (let i = 0; i < 7; i++) {
     const k = E.dayKey(E.addDays(ws, i));
-    for (const kind of ['lunch', 'dinner']) if (state.meals[`${k}|${kind}`]) week.push(`${E.DAYS[i]} ${kind === 'lunch' ? 'midi' : 'soir'} : ${state.meals[`${k}|${kind}`]}`);
+    for (const kind of ['lunch', 'dinner']) {
+      const dish = state.meals[`${k}|${kind}`];
+      if (!dish) continue;
+      week.push(`${E.DAYS[i]} ${kind === 'lunch' ? 'midi' : 'soir'} : ${dish}`);
+      const its = dishItems(dish);
+      if (!its.length && !noIngr.includes(dish)) noIngr.push(dish);
+      for (const it of its) if (!fromDishes.some((x) => x.toLowerCase() === it.toLowerCase())) fromDishes.push(it);
+    }
   }
-  const items = () => s.text.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
+  s.off ??= {};
+  const extra = () => s.text.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
+  const items = () => [...fromDishes.filter((x) => !s.off[x]), ...extra()];
   const send = () => {
     const list = items();
     if (!list.length) return toast('Ajoute au moins un article');
@@ -932,8 +1006,13 @@ function bringSheet(s) {
     window.location.href = url;
   };
   return sheetFrame('Envoyer à Bring!', h('div', null,
-    week.length ? h('div', { class: 'card tight', style: 'margin-bottom:14px' }, h('div', { class: 'small muted bold' }, 'MENUS DE LA SEMAINE'), week.map((w) => h('div', { class: 'small', style: 'margin-top:4px' }, w))) : null,
-    h('div', { class: 'field' }, h('label', null, 'À acheter'),
+    week.length ? h('div', { class: 'card tight', style: 'margin-bottom:14px' }, h('div', { class: 'small muted bold' }, `MENUS DE LA SEMAINE DU ${fr(ws, { day: 'numeric', month: 'long' }).toUpperCase()}`), week.map((w) => h('div', { class: 'small', style: 'margin-top:4px' }, w))) : null,
+    fromDishes.length ? h('div', { class: 'card tight', style: 'margin-bottom:14px' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'INGRÉDIENTS DES MENUS'),
+      h('div', { class: 'tiny muted', style: 'margin-bottom:8px' }, 'Touche ce que tu as déjà pour le retirer.'),
+      h('div', null, fromDishes.map((x) => h('button', { class: `chip${s.off[x] ? '' : ' on'}`, onclick: () => { s.off[x] = !s.off[x]; render(); } }, s.off[x] ? x : `✓ ${x}`)))) : null,
+    noIngr.length ? h('div', { class: 'tiny muted', style: 'margin:-6px 4px 14px' }, `Sans ingrédients notés : ${noIngr.join(', ')}. Ajoute-les depuis les menus avec 🧾.`) : null,
+    h('div', { class: 'field' }, h('label', null, fromDishes.length ? 'Autres articles' : 'À acheter'),
       h('textarea', { value: s.text, placeholder: 'Lait, œufs, tomates…', oninput: (e) => { s.text = e.target.value; } })),
     h('div', { class: 'small muted', style: 'margin-bottom:14px' }, 'Un article par ligne ou séparés par des virgules.'),
     h('button', { class: 'primary-btn', onclick: send }, 'Envoyer')), { done: send, doneLabel: 'Envoyer' });
@@ -1302,6 +1381,314 @@ function swipeScreen() {
     h('div', { class: 'tiny muted center' }, `Tes choix restent secrets jusqu’à ce que ${partner()?.name || 'l’autre'} ait fini les siens.`));
 }
 
+// ============ Aperçu de demain ============
+
+function tomorrowCard(now) {
+  const d = E.addDays(now, 1);
+  const k = E.dayKey(d);
+  if (E.planIfNeeded(state, E.startOfWeek(d))) saveQuiet();
+  const list = E.tasksOn(state, k);
+  const m = me();
+  const p = partner();
+  const mine = list.filter((t) => t.memberId === m?.id);
+  const hers = list.filter((t) => p && t.memberId === p.id);
+  const both = list.filter((t) => (t.sharedIds || []).length);
+  const line = (title, items) => (items.length ? h('div', { style: 'margin-top:10px' },
+    h('div', { class: 'small muted bold' }, title),
+    h('div', { class: 'small', style: 'margin-top:3px' }, items.map((t) => `${t.icon} ${t.title}`).join('  ·  '))) : null);
+  const dinner = state.meals[`${k}|dinner`];
+  const lunch = state.meals[`${k}|lunch`];
+  return h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('div', { class: 'title3', style: 'flex:1' }, '🌙 Tout est fait, bravo'), h('span', { class: 'small muted' }, cap(fr(d, { weekday: 'long' })))),
+    h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Voici demain, pour ne pas y penser au réveil.'),
+    list.length ? null : h('div', { class: 'small', style: 'margin-top:10px' }, 'Rien de prévu demain.'),
+    line('TOI', mine), line((p?.name || 'L’AUTRE').toUpperCase(), hers), line('À DEUX', both),
+    lunch || dinner ? h('div', { class: 'small', style: 'margin-top:10px' }, `🍴 ${[lunch && `Midi : ${lunch}`, dinner && `Soir : ${dinner}`].filter(Boolean).join('  ·  ')}`) : null);
+}
+
+// ============ Petit merci ============
+
+function thanksButton(key, m, p, tasks) {
+  if (!m || !p) return null;
+  const hers = tasks.filter((t) => E.belongs(t, p.id));
+  if (!hers.length || hers.some((t) => !t.done)) return null;
+  const id = `${key}|${m.id}`;
+  const sent = state.thanks?.[id];
+  return h('button', { class: sent ? 'ghost-btn' : 'primary-btn', style: sent ? '' : 'background:var(--green)', onclick: () => {
+    if (sent) return;
+    state.thanks ??= {};
+    state.thanks[id] = { from: m.id, to: p.id, date: key, at: Date.now(), seen: false };
+    commit();
+    toast(`Merci envoyé à ${p.name}`);
+  } }, sent ? `🙏  Merci envoyé à ${p.name}` : `🙏  Dire merci à ${p.name} pour sa journée`);
+}
+
+function thanksCards() {
+  const m = me();
+  if (!m) return null;
+  const limit = E.dayKey(E.addDays(new Date(), -3));
+  const list = Object.entries(state.thanks || {}).filter(([, x]) => x.to === m.id && !x.seen && x.date >= limit);
+  return list.map(([id, x]) => h('div', { class: 'card tight row', style: 'border:2px solid var(--green)' },
+    h('span', { style: 'font-size:28px' }, '🙏'),
+    h('div', { class: 'grow' }, h('div', { class: 'bold' }, `${member(x.from)?.name || ''} te dit merci`),
+      h('div', { class: 'small muted' }, x.date === E.dayKey(new Date()) ? 'Pour ta journée d’aujourd’hui.' : `Pour ta journée de ${fr(E.parseDay(x.date), { weekday: 'long' })}.`)),
+    h('button', { class: 'pill-btn', onclick: () => { state.thanks[id].seen = true; commit(); } }, '❤️')));
+}
+
+// ============ Bilan du dimanche ============
+
+function weekReview(ws) {
+  const tasks = E.tasksInWeek(state, ws);
+  const adults = state.members.filter((x) => x.isAdult);
+  const done = Object.fromEntries(adults.map((a) => [a.id, 0]));
+  for (const t of tasks.filter((x) => x.done)) {
+    const ids = t.doneBy && done[t.doneBy] !== undefined ? [t.doneBy] : (t.sharedIds?.length ? t.sharedIds : [t.memberId]);
+    for (const id of ids) if (done[id] !== undefined) done[id] += 1;
+  }
+  const missed = tasks.filter((t) => !t.done && t.date < E.dayKey(new Date()));
+  return { adults, done, missed, total: tasks.length, doneTotal: tasks.filter((t) => t.done).length };
+}
+
+function sundayCard(now) {
+  if (now.getDay() !== 0 || now.getHours() < 17) return null;
+  const ws = E.startOfWeek(now);
+  const seenKey = `ff-review-${E.dayKey(ws)}`;
+  if (localStorage.getItem(seenKey)) return null;
+  const r = weekReview(ws);
+  const next = E.addDays(ws, 7);
+  if (E.planIfNeeded(state, next)) saveQuiet();
+  const nt = E.tasksInWeek(state, next);
+  const rare = state.chores.filter((c) => ['everyNWeeks', 'monthly'].includes(c.freq) || (c.freq === 'perWeek' && (c.times || 1) === 1));
+  const rareIds = new Set(rare.map((c) => c.id));
+  const highlights = [...new Map(nt.filter((t) => rareIds.has(t.choreId)).map((t) => [t.title, t])).values()].slice(0, 6);
+  const missedNames = [...new Set(r.missed.map((t) => t.title))];
+  const pct = r.total ? Math.round((r.doneTotal / r.total) * 100) : 0;
+  return h('div', { class: 'card stack', style: 'gap:10px' },
+    h('div', { class: 'row' }, h('div', { class: 'title3', style: 'flex:1' }, '📊 Bilan de la semaine'),
+      h('button', { class: 'pill-btn', onclick: () => { localStorage.setItem(seenKey, '1'); render(); } }, 'Vu')),
+    h('div', { class: 'small muted' }, `${r.doneTotal} tâches faites sur ${r.total} (${pct} %).`),
+    r.adults.map((a) => h('div', { class: 'row' }, avatar(a, 28), h('div', { class: 'grow bold' }, a.name), h('div', { class: 'small' }, `${r.done[a.id]} faites`))),
+    missedNames.length ? h('div', null, h('div', { class: 'small muted bold' }, `PASSÉES À LA TRAPPE (${r.missed.length})`),
+      h('div', { class: 'small', style: 'margin-top:3px' }, missedNames.slice(0, 6).join('  ·  ') + (missedNames.length > 6 ? '…' : ''))) : h('div', { class: 'small', style: 'color:var(--green);font-weight:700' }, '✓ Rien n’a glissé cette semaine'),
+    h('div', null, h('div', { class: 'small muted bold' }, 'LA SEMAINE PROCHAINE'),
+      h('div', { class: 'small', style: 'margin-top:3px' }, r.adults.map((a) => `${a.name} : ${nt.filter((t) => t.memberId === a.id).length}`).join('  ·  ') + `  ·  À deux : ${nt.filter((t) => (t.sharedIds || []).length).length}`),
+      highlights.length ? h('div', { class: 'small', style: 'margin-top:3px' }, highlights.map((t) => `${t.icon} ${t.title} (${E.DAYS[(E.parseDay(t.date).getDay() + 6) % 7]})`).join('  ·  ')) : null),
+    h('button', { class: 'ghost-btn', onclick: () => openSheet({ type: 'bilan' }) }, 'Voir le détail'));
+}
+
+// ============ Échange ============
+
+function swapButton(t) {
+  const m = me();
+  const p = partner();
+  if (!m || !p || t.done || t.memberId !== m.id) return null;
+  if (t.swap && !t.swap.answer) {
+    return h('button', { class: 'ghost-btn', onclick: () => { delete t.swap; ui.sheet = null; commit(); toast('Demande annulée'); } }, `🔄  Annuler la demande à ${p.name}`);
+  }
+  return h('button', { class: 'ghost-btn', onclick: () => {
+    t.swap = { from: m.id, to: p.id, at: Date.now(), answer: null };
+    t.manual = true;
+    ui.sheet = null;
+    commit();
+    toast(`Demandé à ${p.name}`);
+  } }, `🔄  Demander à ${p.name} de la prendre`);
+}
+
+function swapCards() {
+  const m = me();
+  if (!m) return null;
+  const today = E.dayKey(new Date());
+  const all = Object.values(state.planned).filter((t) => t.swap && !t.done && !t.moved && t.date >= today);
+  const asked = all.filter((t) => t.swap.to === m.id && !t.swap.answer);
+  const answers = all.filter((t) => t.swap.from === m.id && t.swap.answer && !t.swap.seen);
+  const when = (t) => (t.date === today ? 'aujourd’hui' : fr(E.parseDay(t.date), { weekday: 'long', day: 'numeric' }));
+  const answer = (t, yes) => {
+    t.swap.answer = yes ? 'yes' : 'no';
+    if (yes) { t.memberId = m.id; t.sharedIds = []; }
+    t.manual = true;
+    commit();
+    toast(yes ? 'Tâche prise, merci' : 'Réponse envoyée');
+  };
+  return [
+    ...asked.map((t) => h('div', { class: 'card', style: 'border:2px solid var(--accent)' },
+      h('div', { class: 'small muted bold' }, `🔄 ${member(t.swap.from)?.name || ''} TE DEMANDE`),
+      h('div', { class: 'row', style: 'margin:8px 0 12px' }, h('span', { style: 'font-size:26px' }, t.icon),
+        h('div', null, h('div', { class: 'bold' }, t.title), h('div', { class: 'small muted' }, cap(when(t))))),
+      h('div', { class: 'row', style: 'gap:10px' },
+        h('button', { class: 'primary-btn', style: 'flex:1', onclick: () => answer(t, true) }, 'Je prends'),
+        h('button', { class: 'ghost-btn', style: 'flex:1', onclick: () => answer(t, false) }, 'Pas possible')))),
+    ...answers.map((t) => h('div', { class: 'card tight row' },
+      h('span', { style: 'font-size:22px' }, t.swap.answer === 'yes' ? '🙏' : '🙅'),
+      h('div', { class: 'small grow' }, t.swap.answer === 'yes'
+        ? `${member(t.swap.to)?.name} prend « ${t.title} » ${when(t)}.`
+        : `${member(t.swap.to)?.name} ne peut pas prendre « ${t.title} ». Elle reste pour toi.`),
+      h('button', { class: 'pill-btn', onclick: () => { t.swap.seen = true; commit(); } }, 'OK'))),
+  ];
+}
+
+// ============ Vacances et invités ============
+
+function periodDates(x) {
+  const f = (k) => fr(E.parseDay(k), { day: 'numeric', month: 'long' });
+  return x.from === x.to ? `Le ${f(x.from)}` : `Du ${f(x.from)} au ${f(x.to)}`;
+}
+
+/** Recalcule les semaines déjà prévues, de la semaine en cours à 8 semaines. */
+function replanAround() {
+  const ws = E.startOfWeek(new Date());
+  for (let w = 0; w < 9; w++) {
+    const wk = E.addDays(ws, w * 7);
+    if (w < 2 || E.tasksInWeek(state, wk).some((t) => !t.periodId && !t.urgent)) E.replan(state, wk);
+  }
+}
+
+function periodBanner(key) {
+  const x = E.periodOn(state, key);
+  if (!x) return null;
+  const k = E.PERIOD_KINDS[x.kind];
+  return h('div', { class: 'card tight row' },
+    h('span', { style: 'font-size:26px' }, k.icon),
+    h('div', { class: 'grow' }, h('div', { class: 'bold' }, k.name), h('div', { class: 'small muted' }, `Jusqu’au ${fr(E.parseDay(x.to), { weekday: 'long', day: 'numeric' })}`)),
+    h('button', { class: 'pill-btn', onclick: () => { if (!confirm('Terminer la période maintenant ?')) return; E.endPeriodNow(state, x.id); replanAround(); commit(); toast('Retour au planning normal'); } }, 'Terminer'));
+}
+
+function periodSheet(s) {
+  const today = E.dayKey(new Date());
+  s.kind ??= 'home';
+  s.from ??= today;
+  s.to ??= E.dayKey(E.addDays(new Date(), 6));
+  const save = () => {
+    if (s.to < s.from) return toast('La fin est avant le début');
+    E.addPeriod(state, { kind: s.kind, from: s.from, to: s.to });
+    replanAround();
+    ui.sheet = null;
+    commit();
+    toast('Le planning s’est allégé');
+  };
+  return sheetFrame('Vacances ou invités', h('div', { class: 'stack' },
+    h('div', { class: 'card' },
+      Object.entries(E.PERIOD_KINDS).map(([id, k]) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => { s.kind = id; render(); } },
+        h('span', { style: 'font-size:24px' }, k.icon),
+        h('div', { class: 'grow' }, h('div', { class: 'bold' }, k.name), h('div', { class: 'small muted' }, k.text)),
+        s.kind === id ? h('span', { style: 'color:var(--accent);font-size:20px' }, '✓') : null))),
+    h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('span', { class: 'grow bold' }, 'Du'), h('input', { type: 'date', value: s.from, onchange: (e) => { s.from = e.target.value || s.from; if (s.to < s.from) s.to = s.from; render(); } })),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('span', { class: 'grow bold' }, s.kind === 'guests' ? 'Départ des invités' : 'Au'), h('input', { type: 'date', min: s.from, value: s.to, onchange: (e) => { s.to = e.target.value || s.to; render(); } }))),
+    h('button', { class: 'primary-btn', onclick: save }, 'Valider')), { done: save, doneLabel: 'OK' });
+}
+
+// ============ Urgences ============
+
+function makeUrgent(t) {
+  const today = E.dayKey(new Date());
+  let task = t;
+  if (t.date !== today) task = E.moveTask(state, t.id, today) || t;
+  task.urgent = true;
+  task.manual = true;
+  ui.sheet = null;
+  commit();
+  toast('Marquée urgente pour aujourd’hui');
+}
+
+function urgentCard(key) {
+  const list = E.pendingUrgent(state, key);
+  if (!list.length) return null;
+  return h('div', { class: 'card', style: 'border:2px solid var(--red)' },
+    h('div', { class: 'row', style: 'margin-bottom:6px' },
+      h('div', { class: 'title3', style: 'color:var(--red);flex:1' }, `🚨 Urgent${list.length > 1 ? ` · ${list.length}` : ''}`)),
+    list.map((t) => taskRow(t, true)));
+}
+
+function urgentSheet(s) {
+  const today = E.dayKey(new Date());
+  const tomorrow = E.dayKey(E.addDays(new Date(), 1));
+  s.date ??= today;
+  s.who ??= 'auto';
+  s.query ??= '';
+  s.title ??= '';
+  const chores = state.chores.filter((c) => c.active).sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+  const chosen = chores.find((c) => c.id === s.choreId);
+  const chip = (on, text, fn) => h('button', { class: `chip${on ? ' on' : ''}`, onclick: () => { fn(); render(); } }, text);
+  const m = me();
+  const p = partner();
+  const ok = !!chosen || !!s.title.trim();
+  const create = () => {
+    if (!ok) return;
+    const t = E.addUrgent(state, { choreId: chosen?.id || null, title: s.title, date: s.date, who: s.who });
+    ui.sheet = null;
+    commit();
+    const to = (t.sharedIds || []).length ? 'pour vous deux' : `pour ${label(t.memberId)}`;
+    toast(`Urgence ajoutée ${to}`);
+  };
+  const q = s.query.trim().toLowerCase();
+  return sheetFrame('Urgence', h('div', { class: 'stack' },
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'QUOI ?'),
+      chosen
+        ? h('div', { class: 'list-row' }, h('span', { style: 'font-size:22px' }, chosen.icon), h('div', { class: 'grow bold' }, chosen.title),
+          h('button', { class: 'pill-btn', onclick: () => { s.choreId = null; render(); } }, 'Changer'))
+        : h('div', null,
+          h('div', { class: 'field', style: 'margin:0 0 6px' }, h('input', { placeholder: 'Chercher une tâche ou écrire autre chose', value: s.query,
+            oninput: (e) => { s.query = e.target.value; s.title = e.target.value; render(); const el = document.querySelector('.sheet .field input'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); } })),
+          chores.filter((c) => !q || c.title.toLowerCase().includes(q)).slice(0, 8).map((c) =>
+            h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => { s.choreId = c.id; render(); } },
+              h('span', { style: 'font-size:20px' }, c.icon), h('div', { class: 'grow' }, c.title))),
+          q ? h('div', { class: 'tiny muted', style: 'margin-top:6px' }, `Ou garde « ${s.query.trim()} » comme tâche ponctuelle.`) : null)),
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'POUR QUAND ?'),
+      h('div', null, chip(s.date === today, "Aujourd'hui", () => { s.date = today; }), chip(s.date === tomorrow, 'Demain', () => { s.date = tomorrow; })),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('span', { class: 'small muted' }, 'Autre date'),
+        h('input', { type: 'date', min: today, value: s.date, onchange: (e) => { if (e.target.value) { s.date = e.target.value; render(); } } }))),
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'QUI ?'),
+      h('div', null,
+        chip(s.who === 'auto', 'Le moins chargé', () => { s.who = 'auto'; }),
+        m ? chip(s.who === m.id, 'Moi', () => { s.who = m.id; }) : null,
+        p ? chip(s.who === p.id, p.name, () => { s.who = p.id; }) : null,
+        chip(s.who === 'both', 'À deux', () => { s.who = 'both'; }))),
+    h('button', { class: 'primary-btn', style: ok ? 'background:var(--red)' : 'opacity:.5', onclick: create }, '🚨  Ajouter l’urgence'),
+    h('div', { class: 'tiny muted center' }, 'Une fois faite, elle compte comme la dernière fois : le rythme de la tâche repart de là.')));
+}
+
+// ============ Prochaines échéances ============
+
+const longDate = (k) => cap(fr(E.parseDay(k), { weekday: 'long', day: 'numeric', month: 'long' }));
+
+function duesSheet(s) {
+  const today = E.dayKey(new Date());
+  const list = E.dueChores(state).sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+  s.draft ??= Object.fromEntries(list.map((c) => [c.id, E.nextOccurrence(state, c) || today]));
+  s.first ??= { ...s.draft };
+  const save = () => {
+    let changed = 0;
+    for (const c of list) {
+      const v = s.draft[c.id];
+      if (v && v !== s.first[c.id]) { E.setNextDue(state, c.id, v); changed++; }
+    }
+    state.duesDone = true;
+    const ws = E.startOfWeek(new Date());
+    for (let w = 0; w < 10; w++) {
+      const wk = E.addDays(ws, w * 7);
+      if (w < 2 || E.tasksInWeek(state, wk).length) E.replan(state, wk);
+    }
+    ui.sheet = null;
+    commit();
+    toast(changed ? 'Dates enregistrées, le planning suit' : 'C’est noté');
+  };
+  return sheetFrame('Prochaines échéances', h('div', { class: 'stack' },
+    h('div', { class: 'muted center' }, 'Pour chaque tâche, choisis la date de la prochaine fois. L’app cale le rythme dessus.'),
+    h('div', { class: 'card' },
+      list.map((c) => h('div', { class: 'list-row' },
+        h('span', { style: 'font-size:22px' }, c.icon),
+        h('div', { class: 'grow' },
+          h('div', { class: 'bold' }, c.title),
+          h('div', { class: 'tiny muted' }, `${E.frequencyText(c)} · ${longDate(s.draft[c.id])}`)),
+        h('input', { type: 'date', min: today, value: s.draft[c.id], style: 'max-width:140px',
+          onchange: (e) => { if (e.target.value) { s.draft[c.id] = e.target.value; render(); } } })))),
+    h('button', { class: 'primary-btn', onclick: save }, 'Valider les dates'),
+    h('button', { class: 'ghost-btn', onclick: () => { ui.duesLater = true; closeSheet(); } }, 'Plus tard')), { done: save, doneLabel: 'Valider' });
+}
+
 function prefsResultSheet(s) {
   const sum = s.summary || {};
   const byId = Object.fromEntries(state.chores.map((c) => [c.id, c]));
@@ -1316,7 +1703,7 @@ function prefsResultSheet(s) {
     group('À deux', 'L’un, l’autre ou ensemble.', sum.together, false),
     group('Plutôt une personne', 'Elle passe en priorité, l’autre prend le relais si besoin.', sum.preferred, true),
     group('Pas d’accord : à deux', 'Vos choix étaient différents : l’un, l’autre ou ensemble.', sum.disagree, false),
-    h('button', { class: 'primary-btn', onclick: closeSheet }, 'Voir mes tâches')));
+    h('button', { class: 'primary-btn', onclick: () => { ui.sheet = state.duesDone ? null : { type: 'dues' }; render(); } }, state.duesDone ? 'Voir mes tâches' : 'Suivant : les prochaines dates')));
 }
 
 // ============ Écran de connexion ============
@@ -1377,6 +1764,7 @@ function render() {
   if (auth === 'loading') { root.replaceChildren(splash()); return; }
   if (auth === 'signedOut') { root.replaceChildren(loginScreen()); return; }
   if (needsVote() && !ui.sheet) { root.replaceChildren(swipeScreen()); return; }
+  if (!ui.sheet && state.prefsApplied && !state.duesDone && !ui.duesLater && me()) ui.sheet = { type: 'dues' };
   const sheetScroll = document.getElementById('sheet')?.scrollTop || 0;
   const pageScroll = window.scrollY;
   let screen;
