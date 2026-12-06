@@ -61,19 +61,19 @@ export function seed() {
   const poussiere = c('Faire les poussières', '🪶', 45, { times: 1, rooms: ['Salon', 'Bureau', 'Chambres', 'Salle à manger'], roomOffset: 0 });
   const pieces = c('Ranger les pièces de vie', '🛋️', 15, { freq: 'daily' });
   const poubelles = c('Sortir les poubelles', '🗑️', 10, { freq: 'everyNWeeks', days: [1] });
-  const jardin = c('Entretenir le jardin', '🌿', 60, { effort: 3, freq: 'monthly', days: [5] });
+  const jardin = c('Entretenir le jardin', '🌿', 60, { effort: 3, freq: 'monthly', days: [5], outdoor: true });
   const grandeCuisine = c('Nettoyage complet de la cuisine', '✨', 120, { effort: 3, freq: 'monthly', days: [6], monthInterval: 2 });
   // Extérieur
   const plantes = c('Arroser les plantes', '🪴', 10, { times: 2 });
-  const tonte = c('Tondre la pelouse', '🌱', 60, { effort: 3, freq: 'monthly', days: [5], peakMonths: [4, 5, 6, 7, 8, 9] });
+  const tonte = c('Tondre la pelouse', '🌱', 60, { effort: 3, freq: 'monthly', days: [5], peakMonths: [4, 5, 6, 7, 8, 9], outdoor: true });
   const decheterie = c('Déchèterie', '♻️', 45, { effort: 2, freq: 'sameAsAfter', afterId: tonte.id, samePerson: true });
-  const voitures = c('Nettoyer les voitures', '🚗', 60, { effort: 2, freq: 'monthly', days: [5], monthInterval: 2, monthOffset: 1 });
+  const voitures = c('Nettoyer les voitures', '🚗', 60, { effort: 2, freq: 'monthly', days: [5], monthInterval: 2, monthOffset: 1, outdoor: true });
 
   const bains = bathChores(rose, emma);
 
   return {
     version: 2,
-    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1', 'rdc-etage', 'wc-1'],
+    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1', 'rdc-etage', 'wc-1', 'exterieur'],
     duesDone: false,
     members: [alex, flo, rose, emma],
     commitments,
@@ -384,14 +384,14 @@ export function plan(state, weekStart) {
 // ---------- Opérations sur l'état ----------
 
 export function tasksOn(state, key) {
-  return Object.values(state.planned).filter((t) => t.date === key && !t.moved)
+  return Object.values(state.planned).filter((t) => t.date === key && !t.moved && !t.skipped)
     .sort((a, b) => (a.done - b.done) || (!!b.urgent - !!a.urgent) || a.title.localeCompare(b.title, 'fr'));
 }
 
 export function tasksInWeek(state, weekStart) {
   const from = dayKey(weekStart);
   const to = dayKey(addDays(weekStart, 7));
-  return Object.values(state.planned).filter((t) => t.date >= from && t.date < to && !t.moved);
+  return Object.values(state.planned).filter((t) => t.date >= from && t.date < to && !t.moved && !t.skipped);
 }
 
 /** Déplace une tâche à un autre jour. L'original reste en "trace" pour ne pas être recréé. */
@@ -444,7 +444,7 @@ export function replan(state, weekStart) {
 export function planIfNeeded(state, weekStart) {
   const from = dayKey(weekStart);
   const to = dayKey(addDays(weekStart, 7));
-  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to && !t.urgent && !t.periodId)) return false;
+  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to && !t.urgent && !t.periodId && !String(t.id).includes('>'))) return false;
   replan(state, weekStart);
   return true;
 }
@@ -524,6 +524,7 @@ export function merge(local, remote) {
   base.periods = [...(base.periods || []), ...(other.periods || []).filter((p) => !pids.has(p.id))].filter((p) => !base.periodsGone.includes(p.id));
   base.dishes = { ...(other.dishes || {}), ...(base.dishes || {}) };
   base.thanks = { ...(other.thanks || {}), ...(base.thanks || {}) };
+  base.weatherPlace ??= other.weatherPlace;
   for (const [k, v] of Object.entries(other.thanks || {})) if (v.seen && base.thanks[k]) base.thanks[k].seen = true;
   base.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
   return base;
@@ -972,4 +973,76 @@ export function endPeriodNow(state, id) {
   p.to = dayKey(addDays(today(), -1));
   if (p.to < p.from) state.periods = state.periods.filter((x) => x.id !== id);
   for (const t of Object.values(state.planned)) if (t.periodId === id && !t.done) t.date = t0;
+}
+
+// ---------- Météo ----------
+
+/** Code météo WMO -> icône et texte. */
+export function weatherLabel(code) {
+  if (code === 0) return ['☀️', 'Grand soleil'];
+  if (code <= 2) return ['🌤️', 'Éclaircies'];
+  if (code === 3) return ['☁️', 'Couvert'];
+  if (code <= 48) return ['🌫️', 'Brouillard'];
+  if (code <= 57) return ['🌦️', 'Bruine'];
+  if (code <= 67) return ['🌧️', 'Pluie'];
+  if (code <= 77) return ['🌨️', 'Neige'];
+  if (code <= 82) return ['🌧️', 'Averses'];
+  if (code <= 86) return ['🌨️', 'Averses de neige'];
+  return ['⛈️', 'Orage'];
+}
+
+/** Jour trop mouillé pour le jardin ou les voitures. */
+export function isBadDay(d) {
+  if (!d) return false;
+  const c = d.code ?? 0;
+  return (d.rain ?? 0) >= 1.5 || (d.prob ?? 0) >= 70 || (c >= 63 && c <= 67) || (c >= 71 && c <= 77) || c >= 95;
+}
+
+/** Les tâches dehors : celles marquées « dépend de la météo » et leur suite (déchèterie après la tonte). */
+function outdoorIds(state) {
+  const ids = new Set(state.chores.filter((c) => c.outdoor).map((c) => c.id));
+  return ids;
+}
+
+/**
+ * Applique la météo aux tâches dehors des 7 prochains jours.
+ * Jour de pluie : la tâche passe au prochain jour sec dans les 4 jours, sinon elle est annulée.
+ * forecast : { 'AAAA-MM-JJ': { code, rain, prob } }. Renvoie la liste des changements.
+ */
+export function applyWeather(state, forecast, fromKey = dayKey(today())) {
+  const out = outdoorIds(state);
+  if (!out.size) return [];
+  const byId = Object.fromEntries(state.chores.map((c) => [c.id, c]));
+  const follows = (t) => { const c = byId[t.choreId]; return c?.freq === 'sameAsAfter' && c.samePerson && out.has(c.afterId); };
+  const days = Object.keys(forecast).sort();
+  const changes = [];
+  const list = Object.values(state.planned).filter((t) => !t.done && !t.moved && !t.skipped && out.has(t.choreId) && t.date >= fromKey && forecast[t.date]);
+  for (const t of list) {
+    if (!isBadDay(forecast[t.date])) continue;
+    const later = days.filter((k) => k > t.date && k <= dayKey(addDays(parseDay(t.date), 4)) && !isBadDay(forecast[k]));
+    const kids = Object.values(state.planned).filter((x) => x.date === t.date && !x.done && !x.moved && !x.skipped && follows(x) && byId[x.choreId].afterId === t.choreId);
+    if (later.length) {
+      const to = later[0];
+      const copy = moveTask(state, t.id, to);
+      if (copy) copy.weather = { from: t.date, kind: 'moved' };
+      for (const k of kids) { const c2 = moveTask(state, k.id, to); if (c2) { c2.weather = { from: k.date, kind: 'moved' }; c2.memberId = copy?.memberId ?? c2.memberId; } }
+      changes.push({ title: t.title, icon: t.icon, from: t.date, to, kind: 'moved' });
+    } else {
+      for (const x of [t, ...kids]) { x.skipped = 'météo'; x.manual = true; x.weather = { from: x.date, kind: 'cancelled' }; }
+      changes.push({ title: t.title, icon: t.icon, from: t.date, kind: 'cancelled' });
+    }
+  }
+  if (changes.length) {
+    state.weatherLog = [...changes.map((c) => ({ ...c, at: dayKey(today()) })), ...(state.weatherLog || [])].slice(0, 20);
+  }
+  return changes;
+}
+
+/** Marque les tâches dehors des foyers existants. */
+export function markOutdoor(state) {
+  state.extras ??= [];
+  if (state.extras.includes('exterieur')) return false;
+  for (const c of state.chores) if (['Entretenir le jardin', 'Tondre la pelouse', 'Nettoyer les voitures'].includes(c.title)) c.outdoor = true;
+  state.extras.push('exterieur');
+  return true;
 }

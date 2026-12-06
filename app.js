@@ -24,8 +24,8 @@ let state = loadState();
 
 /** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
 function withBaths() {
-  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state);
-  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc) return false;
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state), od = E.markOutdoor(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc && !od) return false;
   const ws = E.startOfWeek(new Date());
   if (Object.keys(state.planned || {}).length) {
     E.replan(state, ws);
@@ -299,6 +299,8 @@ function renderHome() {
           h('div', { class: 'hello' }, `Bonjour ${m?.name || ''} ${s.emoji}`),
           h('div', { class: 'small', style: 'opacity:.92' }, s.tagline)),
         h('button', { class: 'glass-btn', 'aria-label': 'Bilan de la semaine', onclick: () => openSheet({ type: 'bilan' }) }, '👥'))),
+
+    weatherCard(),
 
     // Votre journée
     h('div', { class: 'card stack', style: 'gap:14px' },
@@ -748,6 +750,7 @@ function renderSheet() {
     case 'dues': return duesSheet(s);
     case 'urgent': return urgentSheet(s);
     case 'period': return periodSheet(s);
+    case 'weather': return weatherSheet(s);
     case 'dish': return dishSheet(s);
     default: return null;
   }
@@ -1098,6 +1101,7 @@ function choreSheet(s) {
       h('input', { value: d.icon, style: 'width:64px;text-align:center;font-size:24px', maxlength: 4, oninput: (e) => { d.icon = e.target.value; } }),
       h('input', { value: d.title, placeholder: 'Nom de la tâche', oninput: (e) => { d.title = e.target.value; } })),
     h('div', { class: 'switch' }, h('span', null, 'Active'), h('input', { type: 'checkbox', checked: d.active, onchange: (e) => { d.active = e.target.checked; } })),
+    h('div', { class: 'switch' }, h('span', null, '🌧️ Dehors : reportée s’il pleut'), h('input', { type: 'checkbox', checked: !!d.outdoor, onchange: (e) => { d.outdoor = e.target.checked; } })),
 
     d.isNew ? null : h('div', { class: 'field' }, h('label', null, 'Dernière fois'),
       h('div', { class: 'row' },
@@ -1404,6 +1408,126 @@ function tomorrowCard(now) {
     list.length ? null : h('div', { class: 'small', style: 'margin-top:10px' }, 'Rien de prévu demain.'),
     line('TOI', mine), line((p?.name || 'L’AUTRE').toUpperCase(), hers), line('À DEUX', both),
     lunch || dinner ? h('div', { class: 'small', style: 'margin-top:10px' }, `🍴 ${[lunch && `Midi : ${lunch}`, dinner && `Soir : ${dinner}`].filter(Boolean).join('  ·  ')}`) : null);
+}
+
+// ============ Météo ============
+
+const WKEY = 'ff-weather';
+let weather = (() => { try { return JSON.parse(localStorage.getItem(WKEY)) || null; } catch { return null; } })();
+let weatherBusy = false;
+
+/** Prévisions Open-Meteo (gratuit, sans compte), gardées 1 h sur l'appareil. */
+async function refreshWeather(force = false) {
+  const place = state.weatherPlace;
+  if (!place || weatherBusy) return;
+  const key = `${place.lat},${place.lon}`;
+  if (!force && weather?.key === key && Date.now() - weather.at < 3600e3) { applyForecast(); return; }
+  weatherBusy = true;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}`
+      + '&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max'
+      + '&timezone=auto&forecast_days=7';
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    const days = {};
+    j.daily.time.forEach((k, i) => {
+      days[k] = { code: j.daily.weather_code[i], max: j.daily.temperature_2m_max[i], min: j.daily.temperature_2m_min[i],
+        rain: j.daily.precipitation_sum[i], prob: j.daily.precipitation_probability_max[i] };
+    });
+    weather = { key, at: Date.now(), now: { temp: j.current.temperature_2m, code: j.current.weather_code }, days };
+    try { localStorage.setItem(WKEY, JSON.stringify(weather)); } catch {}
+    applyForecast();
+    render();
+  } catch {
+    // hors ligne : on garde les dernières prévisions
+  } finally {
+    weatherBusy = false;
+  }
+}
+
+function applyForecast() {
+  if (!weather?.days) return;
+  const changes = E.applyWeather(state, weather.days);
+  if (!changes.length) return;
+  commit();
+  const c = changes[0];
+  toast(c.kind === 'moved'
+    ? `🌧️ ${c.title} décalée à ${fr(E.parseDay(c.to), { weekday: 'long' })}`
+    : `🌧️ ${c.title} annulée : pluie toute la semaine`);
+}
+
+function weatherCard() {
+  if (!state.weatherPlace) {
+    return h('button', { class: 'card tight row', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'weather' }) },
+      h('span', { style: 'font-size:24px' }, '🌦️'),
+      h('div', { class: 'grow small' }, h('div', { class: 'bold' }, 'Ajoute ta ville pour la météo'), h('div', { class: 'muted' }, 'Les tâches du jardin seront décalées s’il pleut.')),
+      h('span', { class: 'muted' }, '›'));
+  }
+  const k = E.dayKey(new Date());
+  const today = weather?.days?.[k];
+  const [icon, text] = E.weatherLabel(weather?.now?.code ?? today?.code ?? 3);
+  const next = Object.keys(weather?.days || {}).filter((d) => d > k).slice(0, 5);
+  const recent = (state.weatherLog || []).filter((x) => x.at >= E.dayKey(E.addDays(new Date(), -2))).slice(0, 2);
+  return h('button', { class: 'card tight', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'weather' }) },
+    h('div', { class: 'row' },
+      h('span', { style: 'font-size:34px' }, weather ? icon : '🌦️'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'bold' }, weather ? `${Math.round(weather.now?.temp ?? today?.max ?? 0)}°  ·  ${text}` : 'Météo en chargement…'),
+        h('div', { class: 'small muted' }, today ? `${state.weatherPlace.name} · ${Math.round(today.min)}° / ${Math.round(today.max)}°${today.prob != null ? ` · pluie ${today.prob} %` : ''}` : state.weatherPlace.name)),
+      h('div', { class: 'row', style: 'gap:8px' }, next.map((d) => h('div', { class: 'center tiny' },
+        h('div', { class: 'muted' }, E.DAYS[(E.parseDay(d).getDay() + 6) % 7].slice(0, 2)),
+        h('div', { style: 'font-size:17px' }, E.weatherLabel(weather.days[d].code)[0]),
+        h('div', null, `${Math.round(weather.days[d].max)}°`))))),
+    recent.map((x) => h('div', { class: 'small', style: 'margin-top:8px;color:var(--accent)' },
+      x.kind === 'moved' ? `🌧️ ${x.icon} ${x.title} décalée à ${fr(E.parseDay(x.to), { weekday: 'long' })}` : `🌧️ ${x.icon} ${x.title} annulée à cause de la pluie`)));
+}
+
+function weatherSheet(s) {
+  s.q ??= '';
+  s.results ??= [];
+  const choose = (place) => {
+    state.weatherPlace = place;
+    commit();
+    ui.sheet = null;
+    render();
+    refreshWeather(true);
+    toast(`Météo de ${place.name}`);
+  };
+  const search = async () => {
+    const q = s.q.trim();
+    if (q.length < 2) return;
+    s.loading = true; render();
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=fr`);
+      const j = await r.json();
+      s.results = (j.results || []).map((x) => ({ name: x.name, detail: [x.postcodes?.[0], x.admin1, x.country].filter(Boolean).join(' · '), lat: x.latitude, lon: x.longitude }));
+      s.error = s.results.length ? '' : 'Aucune ville trouvée.';
+    } catch { s.error = 'Pas de connexion.'; }
+    s.loading = false; render();
+  };
+  const here = () => {
+    if (!navigator.geolocation) { s.error = 'Position indisponible.'; render(); return; }
+    navigator.geolocation.getCurrentPosition(
+      (p) => choose({ name: 'Maison', lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }),
+      () => { s.error = 'Position refusée. Cherche ta ville.'; render(); }, { timeout: 10000 });
+  };
+  const outdoor = state.chores.filter((c) => c.outdoor && c.active);
+  return sheetFrame('Météo', h('div', { class: 'stack' },
+    state.weatherPlace ? h('div', { class: 'muted center' }, `Ville actuelle : ${state.weatherPlace.name}`) : null,
+    h('div', { class: 'row', style: 'gap:8px' },
+      h('input', { placeholder: 'Ta ville', value: s.q, style: 'flex:1', oninput: (e) => { s.q = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') search(); } }),
+      h('button', { class: 'pill-btn', onclick: search }, s.loading ? '…' : 'Chercher')),
+    s.results.length ? h('div', { class: 'card' }, s.results.map((x) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => choose({ name: x.name, lat: x.lat, lon: x.lon }) },
+      h('span', null, '📍'), h('div', { class: 'grow' }, h('div', { class: 'bold' }, x.name), h('div', { class: 'tiny muted' }, x.detail))))) : null,
+    s.error ? h('div', { class: 'small', style: 'color:var(--red)' }, s.error) : null,
+    h('button', { class: 'ghost-btn', onclick: here }, '📍  Utiliser ma position'),
+    h('div', { class: 'card' },
+      h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'S’IL PLEUT'),
+      h('div', { class: 'small' }, 'Pluie de plus de 1,5 mm, risque de 70 % ou plus, neige ou orage : la tâche passe au prochain jour sec dans les 4 jours. Sans jour sec, elle est annulée et revient à son rythme normal.'),
+      h('div', { class: 'small', style: 'margin-top:8px' }, outdoor.length ? `Concernées : ${outdoor.map((c) => `${c.icon} ${c.title}`).join(', ')}.` : 'Aucune tâche marquée « dehors ».'),
+      h('div', { class: 'tiny muted', style: 'margin-top:6px' }, 'Pour en ajouter : Tâches > Réglages > la tâche > « Dehors ».')),
+    h('div', { class: 'tiny muted center' }, 'Prévisions Open-Meteo')));
 }
 
 // ============ Petit merci ============
@@ -1794,9 +1918,11 @@ Sync.start(receiveRemote, () => state, render);
 render();
 requestAnimationFrame(seasonLoop);
 
+refreshWeather();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     E.planIfNeeded(state, E.startOfWeek(new Date())) && saveQuiet();
+    refreshWeather();
     render();
   }
 });
