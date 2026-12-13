@@ -833,7 +833,7 @@ function roomCard(t) {
     h('div', null, rooms.map((r) => h('button', { class: `chip${r === current ? ' on' : ''}`, onclick: () => pick(r) }, r))),
     h('input', { placeholder: 'Autre endroit, puis Entrée', style: 'margin-top:4px',
       onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { E.setRoom(state, t.id, e.target.value.trim()); commit(); } } }),
-    h('div', { class: 'tiny muted', style: 'margin-top:8px' }, 'Seulement pour ce jour. Pour changer les pièces de toutes les semaines, va dans Tâches > Réglages.'));
+    h('div', { class: 'tiny muted', style: 'margin-top:8px' }, 'Seulement pour ce jour. Pour changer les pièces de toutes les semaines, va dans Suivi > Réglages.'));
 }
 
 function reliefSheet() {
@@ -1134,7 +1134,7 @@ function choreSheet(s) {
       h('input', { type: 'number', min: 1, max: 28, value: d.monthDay || 1, onchange: (e) => { d.monthDay = Math.min(28, Math.max(1, Number(e.target.value) || 1)); } })) : null,
     d.freq === 'everyNDays' ? h('div', { class: 'field' }, h('label', null, 'Tous les … jours'),
       h('input', { type: 'number', min: 2, max: 14, value: d.dayInterval || 2, onchange: (e) => { d.dayInterval = Math.min(14, Math.max(2, Number(e.target.value) || 2)); } })) : null,
-    d.freq === 'onDemand' ? h('div', { class: 'small muted', style: 'margin-bottom:14px' }, 'Jamais planifiée toute seule. Dans Tâches > Suivi, touche « Planifier » quand il faut la faire.') : null,
+    d.freq === 'onDemand' ? h('div', { class: 'small muted', style: 'margin-bottom:14px' }, 'Jamais planifiée toute seule. Dans l’onglet Tâches, touche « À faire » quand il faut la faire.') : null,
     d.freq === 'yearly' ? h('div', { class: 'row', style: 'margin-bottom:14px' },
       h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Jour'),
         h('input', { type: 'number', min: 1, max: 31, value: Number((d.yearDate || '09-01').slice(3)), onchange: (e) => {
@@ -1545,7 +1545,7 @@ function weatherSheet(s) {
       h('div', { class: 'small muted bold', style: 'margin-bottom:6px' }, 'S’IL PLEUT'),
       h('div', { class: 'small' }, 'Pluie de plus de 1,5 mm, risque de 70 % ou plus, neige ou orage : la tâche passe au prochain jour sec dans les 4 jours. Sans jour sec, elle est annulée et revient à son rythme normal.'),
       h('div', { class: 'small', style: 'margin-top:8px' }, outdoor.length ? `Concernées : ${outdoor.map((c) => `${c.icon} ${c.title}`).join(', ')}.` : 'Aucune tâche marquée « dehors ».'),
-      h('div', { class: 'tiny muted', style: 'margin-top:6px' }, 'Pour en ajouter : Tâches > Réglages > la tâche > « Dehors ».')),
+      h('div', { class: 'tiny muted', style: 'margin-top:6px' }, 'Pour en ajouter : Suivi > Réglages > la tâche > « Dehors ».')),
     h('div', { class: 'tiny muted center' }, 'Prévisions Open-Meteo')));
 }
 
@@ -1979,7 +1979,7 @@ function loginScreen() {
 
 // ============ Rendu général ============
 
-const TABS = [['home', '🏠', 'Accueil'], ['planning', '📅', 'Planning'], ['all', '📋', 'Toutes'], ['tasks', '✅', 'Tâches'], ['settings', '⚙️', 'Réglages']];
+const TABS = [['home', '🏠', 'Accueil'], ['planning', '📅', 'Planning'], ['all', '📋', 'Tâches'], ['tasks', '✅', 'Suivi'], ['settings', '⚙️', 'Réglages']];
 
 function render() {
   const root = document.getElementById('root');
@@ -2010,7 +2010,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 39 · catégories';
+const APP_VERSION = 'version 40 · onglets';
 
 applyTheme();
 const params = new URLSearchParams(location.search);
