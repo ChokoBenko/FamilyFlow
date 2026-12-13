@@ -1114,6 +1114,10 @@ function choreSheet(s) {
           if (i >= 0 && d.title.trim()) { const { isNew, ...clean } = d; state.chores[i] = clean; }
           openSheet({ type: 'didit', choreId: d.id });
         } }, 'Indiquer'))),
+    h('div', { class: 'field' }, h('label', null, 'Catégorie'),
+      h('select', { onchange: (e) => { d.category = e.target.value || null; } },
+        h('option', { value: '', selected: d.category ? null : true }, `Automatique (${E.CATEGORIES.find(([k]) => k === E.categoryOf({ ...d, category: null }))?.[2] || 'Autres'})`),
+        E.CATEGORIES.map(([k, icon, name]) => h('option', { value: k, selected: d.category === k ? true : null }, `${icon} ${name}`)))),
     h('div', { class: 'field' }, h('label', null, 'Rythme'),
       h('select', { onchange: (e) => { d.freq = e.target.value; rerender(); } },
         Object.entries(freqLabels).map(([k, t]) => h('option', { value: k, selected: d.freq === k ? true : null }, t)))),
@@ -1748,6 +1752,10 @@ function renderAll() {
   if (ui.allFilter === 'demand') list = list.filter((c) => c.freq === 'onDemand');
   if (ui.allFilter === 'late') list = list.filter((c) => (tr[c.id]?.level ?? 0) === 2);
   list.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+  // même nom (ex. devoirs d'Emma partagés entre vous deux) : une seule ligne
+  const twins = {};
+  for (const c of state.chores.filter((x) => x.active)) (twins[c.title] ??= []).push(c);
+  list = list.filter((c) => twins[c.title][0].id === c.id);
   const f = (k, text) => h('button', { class: `chip${ui.allFilter === k ? ' on' : ''}`, onclick: () => { ui.allFilter = k; render(); } }, text);
   const ago = (n) => (n === 0 ? 'aujourd’hui' : n === 1 ? 'hier' : `il y a ${n} jours`);
   return h('div', { class: 'screen' },
@@ -1756,9 +1764,16 @@ function renderAll() {
       oninput: (e) => { ui.allQuery = e.target.value; render(); const el = document.querySelector('.screen .field input'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); } })),
     h('div', { style: 'margin-bottom:12px' }, f('all', 'Toutes'), f('late', 'En retard'), f('demand', 'À la demande')),
     list.length ? null : h('div', { class: 'card muted center' }, 'Aucune tâche.'),
-    h('div', { class: 'card', style: 'padding:6px 14px' }, list.map((c) => {
-      const x = tr[c.id];
-      const nx = nextOf(c.id);
+    E.CATEGORIES.map(([cat, icon, name]) => {
+      const inCat = list.filter((c) => E.categoryOf(c) === cat);
+      if (!inCat.length) return null;
+      return h('div', null,
+        h('div', { class: 'row', style: 'margin:16px 6px 8px' }, h('span', { style: 'font-size:20px' }, icon),
+          h('div', { class: 'title3 grow' }, name), h('span', { class: 'small muted' }, String(inCat.length))),
+        h('div', { class: 'card', style: 'padding:6px 14px' }, inCat.map((c) => {
+      const group = twins[c.title];
+      const x = group.map((g) => tr[g.id]).filter(Boolean).sort((a, b) => (a.daysSince ?? 1e9) - (b.daysSince ?? 1e9))[0];
+      const nx = group.map((g) => nextOf(g.id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))[0];
       const isToday = nx?.date === today;
       const late = x?.level === 2;
       const open = ui.allOpen === c.id;
@@ -1768,7 +1783,7 @@ function renderAll() {
             h('span', { style: 'font-size:24px' }, c.icon),
             h('div', { class: 'grow' },
               h('div', { class: 'bold' }, c.title),
-              h('div', { class: 'tiny muted' }, E.frequencyText(c)),
+              h('div', { class: 'tiny muted' }, group.length > 1 ? group.map((g) => `${E.frequencyText(g)}${g.ownerId ? ` (${member(g.ownerId)?.name || ''})` : ''}`).join(' · ') : E.frequencyText(c)),
               h('div', { class: 'tiny', style: late ? 'color:var(--red);font-weight:700' : 'color:var(--muted)' },
                 x?.last ? `Faite ${ago(x.daysSince)}${x.last.memberId ? ` · ${member(x.last.memberId)?.name || ''}` : ''}` : 'Jamais indiquée'),
               nx && !isToday ? h('div', { class: 'tiny muted' }, `Prévue ${fr(E.parseDay(nx.date), { weekday: 'long', day: 'numeric' })}`) : null)),
@@ -1777,11 +1792,12 @@ function renderAll() {
             : h('button', { class: 'pill-btn', style: 'white-space:nowrap', onclick: () => doToday(c) }, 'À faire')),
         open ? h('div', { style: 'margin:8px 0 0 34px' },
           h('div', { class: 'tiny muted bold' }, 'DERNIÈRES FOIS'),
-          (() => { const hst = choreHistory(c.id); return hst.length
+          (() => { const hst = group.flatMap((g) => choreHistory(g.id)).sort((p, q) => q.date - p.date).slice(0, 6); return hst.length
             ? hst.map((y) => h('div', { class: 'small', style: 'margin-top:3px' }, `${cap(fr(y.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${y.who ? ` · ${member(y.who)?.name || ''}` : ''}`))
             : h('div', { class: 'small muted', style: 'margin-top:3px' }, 'Pas encore d’historique.'); })(),
           h('button', { class: 'ghost-btn', style: 'margin-top:8px', onclick: () => openSheet({ type: 'didit', choreId: c.id }) }, 'Indiquer une date passée')) : null);
-    })));
+        })));
+    }));
 }
 
 // ============ Urgences ============
@@ -1994,7 +2010,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 38 · toutes les tâches';
+const APP_VERSION = 'version 39 · catégories';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

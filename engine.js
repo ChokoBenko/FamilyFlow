@@ -1210,3 +1210,32 @@ export function ensureKidsCare(state) {
   state.extras.push('soins-filles');
   return true;
 }
+
+// ---------- Catégories ----------
+
+export const CATEGORIES = [
+  ['enfants', '👧', 'Enfants'],
+  ['cuisine', '🍳', 'Cuisine et repas'],
+  ['linge', '🧺', 'Linge'],
+  ['menage', '🧽', 'Ménage'],
+  ['exterieur', '🌿', 'Extérieur et déchets'],
+  ['maison', '🛠️', 'Maison et papiers'],
+  ['autre', '📌', 'Autres'],
+];
+
+const CAT_RULES = [
+  ['enfants', /\brose\b|\bemma\b|nounou|devoirs|bébé|biberon/],
+  ['cuisine', /cuisine|menu|courses|repas|vaisselle|frigo|micro-ondes|four|torchon/],
+  ['linge', /linge|machine|blanc|draps|serviette|vêtement|essuie|détacher|plier|étendre/],
+  ['exterieur', /jardin|pelouse|tondre|déchèterie|voiture|plante|poubelle|recyclage/],
+  ['maison', /chaudière|pac\b|rendez-vous|vinted|colis|papier|facture|grenier|réparer/],
+  ['menage', /aspira|sols|salle de bain|toilettes|poussière|ranger|vitres|robot|ménage/],
+];
+
+/** Catégorie d'une tâche : celle choisie dans sa fiche, sinon devinée d'après son nom. */
+export function categoryOf(chore) {
+  if (chore.category && CATEGORIES.some(([k]) => k === chore.category)) return chore.category;
+  const t = chore.title.toLowerCase();
+  for (const [k, re] of CAT_RULES) if (re.test(t)) return k;
+  return 'autre';
+}
