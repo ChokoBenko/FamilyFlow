@@ -289,60 +289,90 @@ function renderHome() {
   const orphans = tasks.filter((t) => !t.done && (t.conflict || E.isUnassigned(t))).length;
   const s = season();
 
-  return h('div', { class: 'stack' },
-    // En-tête de saison
-    h('div', { class: 'hero' },
-      h('canvas', { class: 'season' }),
-      h('div', { class: 'veil' }),
-      h('div', { class: 'content' },
-        h('div', { style: 'flex:1;min-width:0' },
-          h('div', { class: 'date' }, fr(now, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase()),
-          h('div', { class: 'hello' }, `Bonjour ${m?.name || ''} ${s.emoji}`),
-          h('div', { class: 'small', style: 'opacity:.92' }, s.tagline)),
-        h('button', { class: 'glass-btn', 'aria-label': 'Bilan de la semaine', onclick: () => openSheet({ type: 'bilan' }) }, '👥'))),
+  const hero = h('div', { class: 'hero' },
+    h('canvas', { class: 'season' }),
+    h('div', { class: 'veil' }),
+    h('div', { class: 'content' },
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { class: 'date' }, fr(now, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase()),
+        h('div', { class: 'hello' }, `Bonjour ${m?.name || ''} ${s.emoji}`),
+        h('div', { class: 'small', style: 'opacity:.92' }, s.tagline)),
+      h('button', { class: 'glass-btn', 'aria-label': 'Bilan de la semaine', onclick: () => openSheet({ type: 'bilan' }) }, '👥')));
 
-    weatherCard(),
+  const day = h('div', { class: 'card stack', style: 'gap:14px' },
+    h('div', { class: 'row' },
+      h('div', { class: 'title3' }, 'Votre journée'),
+      h('div', { class: 'spacer' }),
+      h('div', { class: 'muted' }, `${done} sur ${tasks.length} terminées`)),
+    h('div', { class: 'progress' }, h('div', { style: `width:${tasks.length ? (done / tasks.length) * 100 : 0}%` })),
+    h('div', { class: 'row' },
+      h('div', { style: 'flex:1' },
+        h('div', { class: 'small muted' }, "Ta part aujourd'hui"),
+        h('div', { class: 'title3' }, mine.length
+          ? `${mine.length} tâche${mine.length > 1 ? 's' : ''}`
+          : 'Rien pour toi, profite')),
+      h('button', { class: 'round-btn', 'aria-label': 'Urgence', style: 'margin-right:8px', onclick: () => openSheet({ type: 'urgent' }) }, '🚨'),
+      h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
+    reliefBanner(m));
 
-    // Votre journée
-    h('div', { class: 'card stack', style: 'gap:14px' },
-      h('div', { class: 'row' },
-        h('div', { class: 'title3' }, 'Votre journée'),
-        h('div', { class: 'spacer' }),
-        h('div', { class: 'muted' }, `${done} sur ${tasks.length} terminées`)),
-      h('div', { class: 'progress' }, h('div', { style: `width:${tasks.length ? (done / tasks.length) * 100 : 0}%` })),
-      h('div', { class: 'row' },
-        h('div', { style: 'flex:1' },
-          h('div', { class: 'small muted' }, "Ta part aujourd'hui"),
-          h('div', { class: 'title3' }, mine.length
-            ? `${mine.length} tâche${mine.length > 1 ? 's' : ''}`
-            : 'Rien pour toi, profite')),
-        h('button', { class: 'round-btn', 'aria-label': 'Urgence', style: 'margin-right:8px', onclick: () => openSheet({ type: 'urgent' }) }, '🚨'),
-        h('button', { class: 'round-btn', 'aria-label': 'Semaine chargée', onclick: () => openSheet({ type: 'relief' }) }, '🐢')),
-      reliefBanner(m)),
-
+  const alerts = [
     periodBanner(key),
     thanksCards(),
     sundayCard(now),
     swapCards(),
     urgentCard(key),
-    emmaCard(now),
-    tasks.length && done === tasks.length ? tomorrowCard(now) : null,
+  ];
+  const waiting = waitingForPartner() ? h('div', { class: 'card tight row' }, h('span', { style: 'font-size:22px' }, '⏳'),
+    h('div', { class: 'small' }, `Tes choix sont enregistrés. La répartition se fera dès que ${partner().name} aura fait les siens.`)) : null;
+  const tomorrow = tasks.length && done === tasks.length ? tomorrowCard(now) : null;
+  const seeDay = h('button', { class: 'ghost-btn', onclick: () => { ui.tab = 'planning'; ui.day = key; ui.week = E.startOfWeek(now); render(); } },
+    '📋  Voir toute la journée');
+  const owners = h('div', { class: 'card tight row' },
+    h('span', { style: 'font-size:20px' }, orphans ? '⚠️' : '✅'),
+    h('div', null, orphans ? `${orphans} tâche${orphans > 1 ? 's' : ''} sans responsable` : 'Toutes les tâches ont un responsable'));
 
-    waitingForPartner() ? h('div', { class: 'card tight row' }, h('span', { style: 'font-size:22px' }, '⏳'),
-      h('div', { class: 'small' }, `Tes choix sont enregistrés. La répartition se fera dès que ${partner().name} aura fait les siens.`)) : null,
+  if (isWide()) {
+    // iPad en paysage et Mac : bandeau, puis deux colonnes de tâches et une colonne d'infos
+    const pcard = (title, who, list, empty) => h('div', { class: 'card person-card', style: `--pc:${who ? col(who.color) : 'var(--accent)'}` },
+      taskSection(title, who, list, empty));
+    return h('div', { class: 'stack' },
+      hero,
+      h('div', { class: 'home-grid' },
+        h('div', { class: 'stack' },
+          day,
+          ...alerts,
+          tomorrow,
+          waiting,
+          h('div', { class: 'two-col' },
+            pcard('Toi', m, solo(m?.id), "Rien pour toi aujourd'hui"),
+            p ? pcard(p.name, p, solo(p.id), `Rien pour ${p.name} aujourd'hui`) : null),
+          thanksButton(key, m, p, tasks),
+          together.length ? h('div', { class: 'card person-card', style: '--pc:var(--accent)' }, taskSection('Ensemble', null, together, '')) : null,
+          seeDay,
+          owners),
+        h('div', { class: 'stack side' },
+          weatherCard(),
+          menuCard(key),
+          emmaCard(now),
+          notesCard(5))));
+  }
+
+  return h('div', { class: 'stack' },
+    hero,
+    weatherCard(),
+    day,
+    ...alerts,
+    emmaCard(now),
+    tomorrow,
+    waiting,
     menuCard(key),
     notesCard(5),
-
     taskSection('Mes tâches', m, solo(m?.id), "Rien pour toi aujourd'hui"),
     p ? taskSection(`Tâches de ${p.name}`, p, solo(p.id), `Rien pour ${p.name} aujourd'hui`) : null,
     thanksButton(key, m, p, tasks),
     together.length ? taskSection('Ensemble', null, together, '') : null,
-
-    h('button', { class: 'ghost-btn', onclick: () => { ui.tab = 'planning'; ui.day = key; ui.week = E.startOfWeek(now); render(); } },
-      '📋  Voir toute la journée'),
-    h('div', { class: 'card tight row' },
-      h('span', { style: 'font-size:20px' }, orphans ? '⚠️' : '✅'),
-      h('div', null, orphans ? `${orphans} tâche${orphans > 1 ? 's' : ''} sans responsable` : 'Toutes les tâches ont un responsable')));
+    seeDay,
+    owners);
 }
 
 let quietSave = false;
@@ -2190,21 +2220,32 @@ function render() {
   else if (ui.tab === 'all') screen = renderAll();
   else if (ui.tab === 'settings') screen = renderSettings();
   else screen = renderHome();
+  document.body.classList.toggle('wide', isWide());
+  const meNow = me();
   root.replaceChildren(
     h('main', { class: 'app' }, screen),
-    h('nav', { class: 'tabbar' }, TABS.map(([k, icon, text]) => h('button', {
-      class: ui.tab === k ? 'on' : '',
-      onclick: () => { ui.tab = k; ui.sheet = null; render(); window.scrollTo(0, 0); },
-    }, h('span', { class: 'ic' }, icon), text))),
+    h('nav', { class: 'tabbar' },
+      isWide() ? h('div', { class: 'brand' }, 'FamilyFlow') : null,
+      TABS.map(([k, icon, text]) => h('button', {
+        class: ui.tab === k ? 'on' : '',
+        onclick: () => { ui.tab = k; ui.sheet = null; render(); window.scrollTo(0, 0); },
+      }, h('span', { class: 'ic' }, icon), h('span', { class: 'lbl' }, text))),
+      isWide() && meNow ? h('div', { class: 'side-me' }, avatar(meNow), h('span', null, meNow.name)) : null),
     renderSheet() || '');
   window.scrollTo(0, pageScroll);
   const sh = document.getElementById('sheet');
   if (sh) sh.scrollTop = sheetScroll;
 }
 
+// ============ Grand écran (iPad en paysage, Mac) ============
+
+const WIDE_MQ = window.matchMedia('(min-width: 1000px)');
+function isWide() { return WIDE_MQ.matches; }
+WIDE_MQ.addEventListener?.('change', () => render());
+
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 42 · notifications';
+const APP_VERSION = 'version 43 · iPad et Mac';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

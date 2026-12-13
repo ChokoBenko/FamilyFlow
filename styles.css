@@ -167,3 +167,28 @@ h1, h2, h3, p { margin: 0; }
 .kid-pts { margin-top: 6px; font-size: 14px; }
 .burst { position: fixed; z-index: 99; pointer-events: none; font-size: 22px; transform: translate(-50%, -50%); animation: burst .9s ease-out forwards; }
 @keyframes burst { to { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.4); opacity: 0; } }
+
+/* ---------- Grand écran : iPad en paysage et Mac ---------- */
+body.wide .app { max-width: 1240px; margin: 0 0 0 208px; padding: 28px 28px 48px; }
+body.wide .tabbar { top: 0; right: auto; bottom: 0; width: 208px; box-sizing: border-box; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 28px 14px; border-top: 0; border-right: 1px solid var(--line); }
+body.wide .tabbar .brand { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; padding: 4px 14px 22px; color: var(--accent); }
+body.wide .tabbar button { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 11px 14px; border-radius: 12px; font-size: 15px; min-width: 0; width: 100%; }
+body.wide .tabbar button .ic { font-size: 20px; }
+body.wide .tabbar button.on { background: var(--accent-soft); color: var(--accent); }
+body.wide .tabbar .side-me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 14px; font-weight: 600; font-size: 14px; }
+body.wide .hero { height: 260px; }
+body.wide .hero .hello { font-size: 38px; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; align-items: start; }
+.home-grid .side { position: sticky; top: 24px; }
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.person-card { border-top: 5px solid var(--pc); padding-top: 14px; }
+.person-card .section-head { margin-top: 0; }
+.person-card .section-head .title2 { color: var(--pc); }
+body.wide .overlay { align-items: center; }
+body.wide .sheet { border-radius: 26px; max-height: 86vh; padding-bottom: 24px; }
+.person-card { padding: 16px 18px 8px; }
+.person-card .section-head .title2 { font-size: 20px; }
+.person-card .task { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 0; margin: 0; border-top: 1px solid var(--line); gap: 10px; }
+.person-card .task .name { font-size: 15px; }
+.person-card .task .icon { font-size: 20px; width: 24px; }
+.person-card .empty { padding: 10px 0 14px; }
