@@ -24,8 +24,8 @@ let state = loadState();
 
 /** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
 function withBaths() {
-  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state), od = E.markOutdoor(state), yr = E.addYearly(state), li = E.addLinen(state), vt = E.addVinted(state), lr = E.laundryAndRose(state), kc = E.ensureKidsCare(state);
-  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc && !od && !yr && !li && !vt && !lr && !kc) return false;
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state), od = E.markOutdoor(state), yr = E.addYearly(state), li = E.addLinen(state), vt = E.addVinted(state), lr = E.laundryAndRose(state), kc = E.ensureKidsCare(state), ms = E.ensureMissions(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc && !od && !yr && !li && !vt && !lr && !kc && !ms) return false;
   const ws = E.startOfWeek(new Date());
   if (Object.keys(state.planned || {}).length) {
     E.replan(state, ws);
@@ -324,6 +324,7 @@ function renderHome() {
     sundayCard(now),
     swapCards(),
     urgentCard(key),
+    emmaCard(now),
     tasks.length && done === tasks.length ? tomorrowCard(now) : null,
 
     waitingForPartner() ? h('div', { class: 'card tight row' }, h('span', { style: 'font-size:22px' }, '⏳'),
@@ -654,6 +655,15 @@ function renderSettings() {
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => { const k = E.dayKey(new Date()); openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Absent', kind: 'other', memberIds: [], weekdays: [], start: 0, end: 1440, rotationWeeks: [], oneOffStart: k, oneOffEnd: k, isNew: true } }); } }, '+ Ajouter une absence'),
       h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là.')),
 
+    card('Missions d’Emma',
+      h('div', { class: 'small muted', style: 'margin-bottom:8px' }, `Récompense : ${state.reward?.text || ''} · ${state.reward?.goal || 20} ⭐ · ${E.starsSince(state)} ⭐ gagnées`),
+      (state.missions || []).map((x) => h('button', { class: 'list-row', style: 'width:100%;text-align:left', onclick: () => openSheet({ type: 'mission', id: x.id }) },
+        h('span', { style: 'font-size:22px' }, x.icon),
+        h('div', { class: 'grow' }, h('div', { class: 'bold' }, x.title), h('div', { class: 'tiny muted' }, `${'⭐'.repeat(x.stars || 1)} · ${daysText(x.days)}`)),
+        h('span', { class: 'muted' }, '›'))),
+      h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => openSheet({ type: 'mission', id: null }) }, '+ Ajouter une mission'),
+      h('button', { class: 'ghost-btn', style: 'margin-top:8px', onclick: () => openSheet({ type: 'reward' }) }, '🎁  Modifier la récompense')),
+
     card('Mode vacances ou invités',
       (state.periods || []).filter((x) => x.to >= E.dayKey(new Date())).sort((a, b) => a.from.localeCompare(b.from)).map((x) => h('div', { class: 'list-row' },
         h('span', { style: 'font-size:22px' }, E.PERIOD_KINDS[x.kind].icon),
@@ -752,6 +762,8 @@ function renderSheet() {
     case 'dues': return duesSheet(s);
     case 'urgent': return urgentSheet(s);
     case 'period': return periodSheet(s);
+    case 'mission': return missionSheet(s);
+    case 'reward': return rewardSheet(s);
     case 'weather': return weatherSheet(s);
     case 'dish': return dishSheet(s);
     default: return null;
@@ -1720,6 +1732,120 @@ function periodSheet(s) {
     h('button', { class: 'primary-btn', onclick: save }, 'Valider')), { done: save, doneLabel: 'OK' });
 }
 
+// ============ Missions d'Emma ============
+
+const emmaMember = () => {
+  const kids = state.members.filter((x) => !x.isAdult);
+  return kids.find((x) => x.name.trim().toLowerCase().startsWith('emma')) || kids[kids.length - 1] || null;
+};
+const daysText = (days) => (days?.length === 7 ? 'Chaque jour' : (days || []).slice().sort().map((i) => E.DAYS[i]).join(', ') || 'Aucun jour');
+
+function emmaCard(now) {
+  if (!state.missions?.length) return null;
+  const list = E.missionsOn(state, now);
+  const em = emmaMember();
+  const done = list.filter((x) => E.missionDone(state, now, x.id)).length;
+  const stars = E.starsSince(state);
+  const goal = state.reward?.goal || 20;
+  return h('button', { class: 'card', style: 'width:100%;text-align:left', onclick: () => { ui.kid = true; render(); window.scrollTo(0, 0); } },
+    h('div', { class: 'row' },
+      h('span', { style: 'font-size:30px' }, em?.emoji || '🦋'),
+      h('div', { class: 'grow' }, h('div', { class: 'title3' }, `Les missions ${em ? `d’${em.name}` : 'des enfants'}`),
+        h('div', { class: 'small muted' }, list.length ? `${done} sur ${list.length} aujourd’hui` : 'Pas de mission aujourd’hui')),
+      h('div', { class: 'bold', style: 'font-size:18px' }, `⭐ ${Math.min(stars, goal)}/${goal}`)),
+    h('div', { class: 'progress', style: 'margin-top:12px' }, h('div', { style: `width:${Math.min(100, (stars / goal) * 100)}%;background:#F5B700` })),
+    list.length ? h('div', { style: 'margin-top:10px;font-size:22px;letter-spacing:4px' }, list.map((x) => h('span', { style: E.missionDone(state, now, x.id) ? '' : 'opacity:.3' }, x.icon))) : null);
+}
+
+function starBurst(el) {
+  const r = el.getBoundingClientRect();
+  for (let i = 0; i < 10; i++) {
+    const sp = document.createElement('span');
+    sp.className = 'burst';
+    sp.textContent = i % 3 ? '⭐' : '✨';
+    sp.style.left = `${r.left + r.width / 2}px`;
+    sp.style.top = `${r.top + r.height / 2}px`;
+    const a = (Math.PI * 2 * i) / 10;
+    sp.style.setProperty('--dx', `${Math.cos(a) * (70 + Math.random() * 50)}px`);
+    sp.style.setProperty('--dy', `${Math.sin(a) * (70 + Math.random() * 50)}px`);
+    document.body.appendChild(sp);
+    setTimeout(() => sp.remove(), 900);
+  }
+}
+
+function kidScreen() {
+  const now = new Date();
+  const em = emmaMember();
+  const list = E.missionsOn(state, now);
+  const stars = E.starsSince(state);
+  const goal = state.reward?.goal || 20;
+  const won = stars >= goal;
+  const left = Math.max(0, goal - stars);
+  const allDone = list.length && list.every((x) => E.missionDone(state, now, x.id));
+  return h('div', { class: 'kid' },
+    h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('button', { class: 'pill-btn', onclick: () => { ui.kid = false; render(); } }, '‹ Retour'),
+      h('div', { class: 'kid-stars' }, `⭐ ${stars}`)),
+    h('div', { class: 'kid-hello' }, `Bonjour ${em?.name || ''} ${em?.emoji || '🦋'}`),
+    h('div', { class: 'kid-sub' }, allDone ? 'Tout est fait, tu es une championne ! 🏆' : 'Touche une mission quand tu l’as faite.'),
+    h('div', { class: 'kid-jar' },
+      h('div', { class: 'kid-bar' }, h('div', { style: `width:${Math.min(100, (stars / goal) * 100)}%` })),
+      h('div', { class: 'kid-reward' }, won ? `🎉 Bravo ! Tu as gagné : ${state.reward?.text || ''}` : `Encore ${left} ⭐ pour : ${state.reward?.text || ''}`)),
+    list.length ? h('div', { class: 'kid-grid' }, list.map((x) => {
+      const done = E.missionDone(state, now, x.id);
+      return h('button', { class: `kid-card${done ? ' done' : ''}`, onclick: (e) => {
+        const on = E.toggleMission(state, now, x.id);
+        if (on) { starBurst(e.currentTarget); if (navigator.vibrate) navigator.vibrate(20); }
+        commit();
+      } },
+        h('div', { class: 'kid-icon' }, done ? '✅' : x.icon),
+        h('div', { class: 'kid-title' }, x.title),
+        h('div', { class: 'kid-pts' }, '⭐'.repeat(x.stars || 1)));
+    })) : h('div', { class: 'kid-sub', style: 'margin-top:30px' }, 'Pas de mission aujourd’hui. Repos ! 😴'));
+}
+
+function missionSheet(s) {
+  const src = (state.missions || []).find((x) => x.id === s.id);
+  s.d ??= src ? { ...src, days: [...src.days] } : { id: `m${Date.now().toString(36)}`, title: '', icon: '⭐', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] };
+  const d = s.d;
+  const save = () => {
+    if (!d.title.trim()) return toast('Donne un nom à la mission');
+    state.missions ??= [];
+    const i = state.missions.findIndex((x) => x.id === d.id);
+    if (i >= 0) state.missions[i] = d; else state.missions.push(d);
+    ui.sheet = null;
+    commit();
+  };
+  return sheetFrame(src ? 'Mission' : 'Nouvelle mission', h('div', { class: 'stack' },
+    h('div', { class: 'row', style: 'gap:10px' },
+      h('div', { class: 'field', style: 'width:70px;margin:0' }, h('label', null, 'Icône'), h('input', { value: d.icon, maxlength: 4, style: 'text-align:center;font-size:22px', oninput: (e) => { d.icon = e.target.value || '⭐'; } })),
+      h('div', { class: 'field grow', style: 'margin:0' }, h('label', null, 'Mission'), h('input', { value: d.title, placeholder: 'Ex. Nourrir le chat', oninput: (e) => { d.title = e.target.value; } }))),
+    h('div', { class: 'field' }, h('label', null, 'Étoiles gagnées'),
+      h('div', null, [1, 2, 3].map((n) => h('button', { class: `chip${d.stars === n ? ' on' : ''}`, onclick: () => { d.stars = n; render(); } }, '⭐'.repeat(n))))),
+    h('div', { class: 'field' }, h('label', null, 'Jours'),
+      h('div', null, E.DAYS.map((t, i) => h('button', { class: `chip${d.days.includes(i) ? ' on' : ''}`, onclick: () => { d.days = d.days.includes(i) ? d.days.filter((x) => x !== i) : [...d.days, i]; render(); } }, t)))),
+    h('button', { class: 'primary-btn', onclick: save }, 'Enregistrer'),
+    src ? h('button', { class: 'danger-btn', onclick: () => { if (!confirm('Supprimer cette mission ?')) return; state.missions = state.missions.filter((x) => x.id !== d.id); ui.sheet = null; commit(); } }, 'Supprimer') : null), { done: save, doneLabel: 'OK' });
+}
+
+function rewardSheet(s) {
+  s.goal ??= state.reward?.goal || 20;
+  s.text ??= state.reward?.text || '';
+  const stars = E.starsSince(state);
+  const save = () => { state.reward = { ...state.reward, goal: s.goal, text: s.text.trim() || 'Une surprise' }; ui.sheet = null; commit(); };
+  return sheetFrame('Récompense', h('div', { class: 'stack' },
+    h('div', { class: 'field' }, h('label', null, 'Récompense'), h('input', { value: s.text, placeholder: 'Ex. Une sortie au parc', oninput: (e) => { s.text = e.target.value; } })),
+    h('div', { class: 'field' }, h('label', null, 'Étoiles à gagner'),
+      h('div', null, [10, 15, 20, 30, 50].map((n) => h('button', { class: `chip${s.goal === n ? ' on' : ''}`, onclick: () => { s.goal = n; render(); } }, `${n} ⭐`)))),
+    h('div', { class: 'small muted' }, `${stars} ⭐ gagnées depuis la dernière récompense.`),
+    h('button', { class: 'primary-btn', onclick: save }, 'Enregistrer'),
+    h('button', { class: 'ghost-btn', onclick: () => {
+      if (!confirm('Récompense donnée ? Le compteur repart à zéro.')) return;
+      state.reward = { goal: s.goal, text: s.text.trim() || 'Une surprise', since: E.dayKey(E.addDays(new Date(), 1)) };
+      ui.sheet = null; commit(); toast('Compteur remis à zéro, nouvelles étoiles dès demain');
+    } }, '🎁  Récompense donnée : repartir à zéro')), { done: save, doneLabel: 'OK' });
+}
+
 // ============ Toutes les tâches ============
 
 function choreHistory(choreId) {
@@ -1991,6 +2117,7 @@ function render() {
   const sheetScroll = document.getElementById('sheet')?.scrollTop || 0;
   const pageScroll = window.scrollY;
   let screen;
+  if (ui.kid) { root.replaceChildren(kidScreen()); return; }
   if (ui.tab === 'planning') screen = renderPlanning();
   else if (ui.tab === 'tasks') screen = renderTasks();
   else if (ui.tab === 'all') screen = renderAll();
@@ -2010,7 +2137,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 40 · onglets';
+const APP_VERSION = 'version 41 · missions d’Emma';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

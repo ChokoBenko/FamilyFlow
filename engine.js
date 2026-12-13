@@ -560,6 +560,10 @@ export function merge(local, remote) {
   base.periods = [...(base.periods || []), ...(other.periods || []).filter((p) => !pids.has(p.id))].filter((p) => !base.periodsGone.includes(p.id));
   base.dishes = { ...(other.dishes || {}), ...(base.dishes || {}) };
   base.thanks = { ...(other.thanks || {}), ...(base.thanks || {}) };
+  base.missionLog = { ...(other.missionLog || {}), ...(base.missionLog || {}) };
+  for (const k of base.missionUndone || []) delete base.missionLog[k];
+  base.missions ??= other.missions;
+  base.reward ??= other.reward;
   base.weatherPlace ??= other.weatherPlace;
   for (const [k, v] of Object.entries(other.thanks || {})) if (v.seen && base.thanks[k]) base.thanks[k].seen = true;
   base.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
@@ -1238,4 +1242,60 @@ export function categoryOf(chore) {
   const t = chore.title.toLowerCase();
   for (const [k, re] of CAT_RULES) if (re.test(t)) return k;
   return 'autre';
+}
+
+// ---------- Missions d'Emma ----------
+
+export const DEFAULT_MISSIONS = [
+  { id: 'm-lit', title: 'Faire mon lit', icon: '🛏️', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] },
+  { id: 'm-table', title: 'Mettre la table', icon: '🍽️', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] },
+  { id: 'm-assiette', title: 'Débarrasser mon assiette', icon: '🥣', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] },
+  { id: 'm-jouets', title: 'Ranger mes jouets', icon: '🧸', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] },
+  { id: 'm-linge', title: 'Mettre mon linge sale au panier', icon: '🧦', stars: 1, days: [0, 1, 2, 3, 4, 5, 6] },
+  { id: 'm-cartable', title: 'Préparer mon cartable', icon: '🎒', stars: 1, days: [6, 0, 2, 3] },
+  { id: 'm-couverts', title: 'Ranger les couverts du lave-vaisselle', icon: '🥄', stars: 2, days: [2, 5] },
+  { id: 'm-plantes', title: 'Arroser les plantes avec papa ou maman', icon: '🪴', stars: 2, days: [5] },
+];
+
+export function ensureMissions(state) {
+  let changed = false;
+  if (!state.missions) { state.missions = DEFAULT_MISSIONS.map((m) => ({ ...m, days: [...m.days] })); changed = true; }
+  if (!state.reward) { state.reward = { goal: 20, text: 'Une sortie au parc', since: dayKey(today()) }; changed = true; }
+  state.missionLog ??= {};
+  return changed;
+}
+
+const wd = (d) => (d.getDay() + 6) % 7;
+
+export function missionsOn(state, date = today()) {
+  return (state.missions || []).filter((m) => (m.days || []).includes(wd(date)));
+}
+
+export function missionDone(state, date, id) {
+  return !!state.missionLog?.[`${dayKey(date)}|${id}`];
+}
+
+export function toggleMission(state, date, id) {
+  const k = `${dayKey(date)}|${id}`;
+  state.missionLog ??= {};
+  if (state.missionLog[k]) {
+    delete state.missionLog[k];
+    (state.missionUndone ??= []).push(k);
+    return false;
+  }
+  state.missionLog[k] = { at: Date.now() };
+  state.missionUndone = (state.missionUndone || []).filter((x) => x !== k);
+  return true;
+}
+
+/** Étoiles gagnées depuis la dernière récompense. */
+export function starsSince(state) {
+  const since = state.reward?.since || '0000-00-00';
+  const byId = Object.fromEntries((state.missions || []).map((m) => [m.id, m]));
+  let n = 0;
+  for (const k of Object.keys(state.missionLog || {})) {
+    const [date, id] = k.split('|');
+    if (date >= since) n += byId[id]?.stars || 1;
+  }
+  return n;
 }
