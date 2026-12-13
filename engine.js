@@ -73,11 +73,11 @@ export function seed() {
 
   return {
     version: 2,
-    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1', 'rdc-etage', 'wc-1', 'exterieur'],
+    extras: ['bains', 'aspi-laveur', 'douche-emma', 'ajouts-1', 'serviettes-2', 'serviettes-machine', 'blanc-unique', 'devoirs-emma', 'poussieres-4', 'chambres', 'equilibre-1', 'rdc-etage', 'wc-1', 'exterieur', 'chaudiere', 'linge-maison', 'vinted', 'linge-demande', 'rose-2j', 'soins-filles'],
     duesDone: false,
     members: [alex, flo, rose, emma],
     commitments,
-    chores: [...upstairs([sdb, wc]), ...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
+    chores: [...yearlyChores(), ...linenChores(), ...upstairs([sdb, wc]), ...homework(flo.id, alex.id), ...bains, ...moreChores(robot.id, draps.id), menus, liste, courses, rangerCourses, repas, vaisselle, cuisine, lancerLV, viderLV,
       machines, blanc, etendre, plier, rangerVet, draps,
       robot, lancerRobot, aspi, sdb, wc, poussiere, pieces, poubelles, jardin, grandeCuisine,
       plantes, tonte, decheterie, voitures],
@@ -105,6 +105,31 @@ export function dayIndexes(chore, parent, weekIndex, weekStart) {
       return [0, 1, 2, 3, 4, 5, 6];
     case 'days':
       return chosen;
+    case 'monthDay': {
+      // chaque mois, à une date fixe (le 1er, le 15…)
+      const out = [];
+      for (let i = 0; i < 7; i++) if (addDays(weekStart, i).getDate() === (chore.monthDay || 1)) out.push(i);
+      return out;
+    }
+    case 'onDemand':
+      return [];
+    case 'everyNDays': {
+      // tous les N jours, à partir d'une date de départ
+      const n = Math.max(1, chore.dayInterval || 2);
+      const anchor = parseDay(chore.dayAnchor || dayKey(weekStart));
+      const out = [];
+      for (let i = 0; i < 7; i++) {
+        const gap = Math.round((addDays(weekStart, i) - anchor) / 864e5);
+        if (((gap % n) + n) % n === 0) out.push(i);
+      }
+      return out;
+    }
+    case 'yearly': {
+      // une fois par an, à date fixe (« MM-JJ »)
+      const out = [];
+      for (let i = 0; i < 7; i++) { const d = addDays(weekStart, i); if (dayKey(d).slice(5) === (chore.yearDate || '09-01')) out.push(i); }
+      return out;
+    }
     case 'everyNWeeks': {
       const n = Math.max(1, chore.weekInterval || 2);
       const pos = (((weekIndex - (chore.weekOffset || 0)) % n) + n) % n;
@@ -143,6 +168,10 @@ export function expectedInterval(chore, parent) {
     case 'monthly':
       if ((chore.peakMonths || []).includes(new Date().getMonth() + 1)) return 15 / count;
       return (30 * Math.max(chore.monthInterval || 1, 1)) / count;
+    case 'yearly': return 365;
+    case 'monthDay': return 30;
+    case 'everyNDays': return Math.max(1, chore.dayInterval || 2);
+    case 'onDemand': return 9999;
     case 'sameAsAfter': return parent ? expectedInterval(parent, null) : 7;
     default: return 7 / Math.max(chore.times || 1, 1);
   }
@@ -157,6 +186,13 @@ export function frequencyText(chore) {
     case 'monthly':
       const nth = ['1er', '2e', '3e', '4e'][Math.min(3, chore.monthWeek || 0)];
       return `${chore.monthInterval > 1 ? `Tous les ${chore.monthInterval} mois, le ${nth} ` : `Le ${nth} `}${days}${chore.monthInterval > 1 ? '' : ' du mois'}${(chore.peakMonths || []).length ? ', 2 fois en saison' : ''}`;
+    case 'monthDay': return `Chaque mois, le ${(chore.monthDay || 1) === 1 ? '1er' : chore.monthDay}`;
+    case 'onDemand': return 'À la demande';
+    case 'everyNDays': return (chore.dayInterval || 2) === 2 ? 'Tous les 2 jours' : `Tous les ${chore.dayInterval} jours`;
+    case 'yearly': {
+      const [mm, dd] = (chore.yearDate || '09-01').split('-').map(Number);
+      return `Chaque année, le ${dd === 1 ? '1er' : dd} ${MONTHS_LONG[mm - 1]}`;
+    }
     case 'sameAsAfter': return 'Après une autre tâche';
     default: return `${chore.times}× par semaine`;
   }
@@ -444,7 +480,7 @@ export function replan(state, weekStart) {
 export function planIfNeeded(state, weekStart) {
   const from = dayKey(weekStart);
   const to = dayKey(addDays(weekStart, 7));
-  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to && !t.urgent && !t.periodId && !String(t.id).includes('>'))) return false;
+  if (Object.values(state.planned).some((t) => t.date >= from && t.date < to && !t.urgent && !t.planned && !t.periodId && !String(t.id).includes('>'))) return false;
   replan(state, weekStart);
   return true;
 }
@@ -612,6 +648,7 @@ export function recordLastDone(state, choreId, dateKeyStr, memberId) {
     const n = Math.max(1, chore.weekInterval || 2);
     chore.weekOffset = ((weekIndex(state, date) % n) + n) % n;
   }
+  if (chore.freq === 'everyNDays') chore.dayAnchor = dateKeyStr;
   if (chore.freq === 'monthly' && (chore.monthInterval || 1) > 1) {
     const n = chore.monthInterval;
     const monthNumber = date.getFullYear() * 12 + date.getMonth();
@@ -626,7 +663,7 @@ function bathChores(rose, emma) {
     peakMonths: [], eligible: [], active: true, mode: 'together', ownerId: null, afterId: null, samePerson: false, rooms: [] };
   const list = [];
   // Rose : tous les 2 ou 3 jours (mardi, jeudi, dimanche)
-  if (rose) list.push({ ...base, id: 'bain-rose', title: 'Bain de Rose', icon: '🛁', duration: 20, days: [1, 3, 6] });
+  if (rose) list.push({ ...base, id: 'bain-rose', title: 'Bain de Rose', icon: '🛁', duration: 20, freq: 'everyNDays', dayInterval: 2, dayAnchor: '2026-12-11', days: [] });
   // Emma : lundi, mercredi, vendredi
   if (emma) list.push({ ...base, id: 'bain-emma', title: "Douche d'Emma", icon: '🚿', duration: 20, days: [0, 2, 4] });
   return list;
@@ -801,7 +838,7 @@ const weekdayIndex = (d) => (d.getDay() + 6) % 7;
 
 /** Tâches non quotidiennes dont on peut choisir la prochaine date. */
 export function dueChores(state) {
-  return state.chores.filter((c) => c.active && (c.freq === 'everyNWeeks' || c.freq === 'monthly' || (c.freq === 'perWeek' && (c.times || 1) === 1)));
+  return state.chores.filter((c) => c.active && (c.freq === 'everyNWeeks' || c.freq === 'everyNDays' || c.freq === 'monthly' || (c.freq === 'perWeek' && (c.times || 1) === 1)));
 }
 
 /** Prochaine date prévue d'une tâche à partir d'aujourd'hui (ou de from). */
@@ -835,6 +872,8 @@ export function setNextDue(state, choreId, dateKeyStr) {
     c.monthOffset = ((monthNumber % n) + n) % n;
     c.days = [weekdayIndex(d)];
     c.monthWeek = Math.min(3, Math.floor((d.getDate() - 1) / 7));
+  } else if (c.freq === 'everyNDays') {
+    c.dayAnchor = dateKeyStr;
   } else if (c.freq === 'perWeek') {
     // une fois par semaine : le même jour chaque semaine
     c.freq = 'days';
@@ -848,7 +887,7 @@ export function setNextDue(state, choreId, dateKeyStr) {
  * Ajoute une tâche urgente pour un jour donné.
  * who : id d'un membre, 'both' (à deux) ou 'auto' (la personne la moins chargée ce jour-là).
  */
-export function addUrgent(state, { choreId = null, title = '', icon = '🚨', date, who = 'auto' }) {
+export function addUrgent(state, { choreId = null, title = '', icon = '🚨', date, who = 'auto', urgent = true }) {
   planIfNeeded(state, startOfWeek(parseDay(date)));
   const chore = choreId ? state.chores.find((c) => c.id === choreId) : null;
   const adults = state.members.filter((m) => m.isAdult).map((m) => m.id);
@@ -860,9 +899,9 @@ export function addUrgent(state, { choreId = null, title = '', icon = '🚨', da
     memberId = [...adults].sort((a, b) => load(a) - load(b))[0] || null;
   } else memberId = who;
   const name = chore ? chore.title : title.trim() || 'Urgence';
-  const id = `urgent|${chore?.id || 'libre'}|${date}|${Date.now().toString(36)}`;
+  const id = `${urgent ? 'urgent' : 'ajout'}|${chore?.id || 'libre'}|${date}|${Date.now().toString(36)}`;
   state.planned[id] = { id, choreId: chore?.id || 'urgent-libre', title: name, icon: chore?.icon || icon, date, duration: 0,
-    memberId, sharedIds, done: false, doneAt: null, doneBy: null, manual: true, conflict: false, urgent: true };
+    memberId, sharedIds, done: false, doneAt: null, doneBy: null, manual: true, conflict: false, urgent, planned: !urgent };
   return state.planned[id];
 }
 
@@ -1044,5 +1083,130 @@ export function markOutdoor(state) {
   if (state.extras.includes('exterieur')) return false;
   for (const c of state.chores) if (['Entretenir le jardin', 'Tondre la pelouse', 'Nettoyer les voitures'].includes(c.title)) c.outdoor = true;
   state.extras.push('exterieur');
+  return true;
+}
+
+// ---------- Une fois par an ----------
+
+export const MONTHS_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+function yearlyChores() {
+  return [{ id: 'chaudiere', title: "Prendre rendez-vous pour l'entretien de la chaudière", icon: '🔧', duration: 10, effort: 1,
+    freq: 'yearly', yearDate: '09-01', times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [] }];
+}
+
+export function addYearly(state) {
+  state.extras ??= [];
+  if (state.extras.includes('chaudiere')) return false;
+  const have = new Set(state.chores.map((c) => c.id));
+  for (const c of yearlyChores()) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('chaudiere');
+  return true;
+}
+
+// ---------- Essuie-mains, PAC, à la demande ----------
+
+function linenChores() {
+  const base = { duration: 5, effort: 1, times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+  return [
+    { ...base, id: 'pac', title: "Prendre rendez-vous pour l'entretien de la PAC", icon: '♨️', freq: 'yearly', yearDate: '09-01' },
+    { ...base, id: 'em-cuisine', title: "Changer l'essuie-mains de la cuisine", icon: '🧻', freq: 'days', days: [2, 5] },
+    { ...base, id: 'em-eau', title: "Changer l'essuie-mains de la salle d'eau", icon: '🧻', freq: 'days', days: [5] },
+    { ...base, id: 'em-sdb', title: "Changer l'essuie-mains de la salle de bain", icon: '🧻', freq: 'days', days: [5] },
+    { ...base, id: 'torchon', title: 'Changer le torchon de la cuisine', icon: '🍽️', freq: 'days', days: [5] },
+    { ...base, id: 'em-garage', title: "Laver l'essuie-mains du garage", icon: '🧺', freq: 'monthDay', monthDay: 1 },
+    { ...base, id: 'detacher', title: 'Détacher les vêtements', icon: '👕', freq: 'onDemand' },
+    { ...base, id: 'grenier', title: 'Ranger les affaires au grenier', icon: '📦', freq: 'onDemand' },
+    ...vintedChores(base),
+    ...laundryOnDemand(base),
+  ];
+}
+
+export function addLinen(state) {
+  state.extras ??= [];
+  if (state.extras.includes('linge-maison')) return false;
+  const have = new Set(state.chores.map((c) => c.id));
+  for (const c of linenChores()) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('linge-maison');
+  return true;
+}
+
+function vintedChores(base) {
+  return [
+    { ...base, id: 'vinted-ventes', title: 'Ventes Vinted', icon: '🏷️', freq: 'onDemand' },
+    { ...base, id: 'colis-utile', title: 'Déposer colis Utile', icon: '📮', freq: 'onDemand' },
+    { ...base, id: 'colis-vintedgo', title: 'Déposer colis VintedGo', icon: '📦', freq: 'onDemand' },
+  ];
+}
+
+export function addVinted(state) {
+  state.extras ??= [];
+  if (state.extras.includes('vinted')) return false;
+  const base = { duration: 5, effort: 1, times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+  const have = new Set(state.chores.map((c) => c.id));
+  for (const c of vintedChores(base)) if (!have.has(c.id)) state.chores.push(c);
+  state.extras.push('vinted');
+  return true;
+}
+
+function laundryOnDemand(base) {
+  return [
+    { ...base, id: 'll-lancer', title: 'Lancer le lave-linge (vêtements)', icon: '🧺', freq: 'onDemand' },
+    { ...base, id: 'll-vider', title: 'Vider le lave-linge (vêtements)', icon: '🧺', freq: 'onDemand' },
+    { ...base, id: 'sl-lancer', title: 'Lancer le sèche-linge', icon: '♨️', freq: 'onDemand' },
+    { ...base, id: 'sl-vider', title: 'Vider le sèche-linge', icon: '♨️', freq: 'onDemand' },
+  ];
+}
+
+/** Linge à la demande, et bain de Rose tous les 2 jours (dernier bain le 11 décembre 2026). */
+export function laundryAndRose(state) {
+  state.extras ??= [];
+  let changed = false;
+  if (!state.extras.includes('linge-demande')) {
+    const base = { duration: 5, effort: 1, times: 1, days: [], weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+      peakMonths: [], eligible: [], active: true, mode: 'auto', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+    const have = new Set(state.chores.map((c) => c.id));
+    for (const c of laundryOnDemand(base)) if (!have.has(c.id)) state.chores.push(c);
+    state.extras.push('linge-demande');
+    changed = true;
+  }
+  if (!state.extras.includes('rose-2j')) {
+    const r = state.chores.find((c) => c.id === 'bain-rose');
+    if (r) Object.assign(r, { freq: 'everyNDays', dayInterval: 2, dayAnchor: '2026-12-11', days: [] });
+    state.extras.push('rose-2j');
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Réparation : bain de Rose, douche d'Emma et devoirs d'Emma doivent exister et être actifs,
+ * même si les prénoms ont été modifiés dans les membres.
+ */
+export function ensureKidsCare(state) {
+  state.extras ??= [];
+  if (state.extras.includes('soins-filles')) return false;
+  const base = { effort: 1, freq: 'days', times: 1, weekInterval: 2, weekOffset: 0, monthInterval: 1, monthOffset: 0,
+    peakMonths: [], eligible: [], active: true, mode: 'together', ownerId: null, afterId: null, samePerson: false, rooms: [] };
+  const want = [
+    { ...base, id: 'bain-rose', title: 'Bain de Rose', icon: '🛁', duration: 20, freq: 'everyNDays', dayInterval: 2, dayAnchor: '2026-12-11', days: [] },
+    { ...base, id: 'bain-emma', title: "Douche d'Emma", icon: '🚿', duration: 20, days: [0, 2, 4] },
+  ];
+  for (const w of want) {
+    const c = state.chores.find((x) => x.id === w.id);
+    if (!c) state.chores.push(w);
+    else c.active = true;
+  }
+  if (!state.chores.some((c) => String(c.id).startsWith('devoirs-emma'))) {
+    const adults = state.members.filter((m) => m.isAdult);
+    const named = (n) => adults.find((m) => m.name.trim().toLowerCase().startsWith(n));
+    const flo = named('flo') || adults[1];
+    const alex = named('alex') || adults[0];
+    state.chores.push(...homework(flo?.id, alex?.id));
+  }
+  state.extras.push('soins-filles');
   return true;
 }

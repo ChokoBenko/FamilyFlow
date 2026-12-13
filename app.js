@@ -24,8 +24,8 @@ let state = loadState();
 
 /** Nouvelles tâches (bains) : ajoutées une fois, puis le planning est recalculé. */
 function withBaths() {
-  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state), od = E.markOutdoor(state);
-  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc && !od) return false;
+  const a = E.addBaths(state), b = E.addVacuumWasher(state), d = E.emmaShower(state), e = E.addMoreChores(state), f = E.towelsEvery2(state), g = E.addTowelLaundry(state), k = E.blancWithLinen(state), hw = E.addHomework(state), du = E.dustRotation(state), ch = E.roomsPlural(state), rb = E.rebalanceOnce(state), fl = E.splitFloors(state), wc = E.toiletsWeekly(state), od = E.markOutdoor(state), yr = E.addYearly(state), li = E.addLinen(state), vt = E.addVinted(state), lr = E.laundryAndRose(state), kc = E.ensureKidsCare(state);
+  if (!a && !b && !d && !e && !f && !g && !k && !hw && !du && !ch && !rb && !fl && !wc && !od && !yr && !li && !vt && !lr && !kc) return false;
   const ws = E.startOfWeek(new Date());
   if (Object.keys(state.planned || {}).length) {
     E.replan(state, ws);
@@ -580,7 +580,9 @@ function trackingView() {
           h('div', { class: 'bold' }, x.chore.title),
           h('div', { class: 'small', style: `color:${colors[x.level]}` }, since, who ? h('span', { class: 'muted' }, ` · ${who}`) : null),
           h('div', { class: 'gauge' }, h('div', { style: `width:${fill * 100}%;background:${colors[x.level]}` }))),
-        h('button', { class: 'round-btn', 'aria-label': 'Urgent', style: 'width:38px;height:38px;font-size:16px;margin-right:6px', onclick: () => openSheet({ type: 'urgent', choreId: x.chore.id }) }, '🚨'),
+        x.chore.freq === 'onDemand'
+          ? h('button', { class: 'pill-btn', style: 'margin-right:6px', onclick: () => openSheet({ type: 'urgent', choreId: x.chore.id, plain: true }) }, 'Planifier')
+          : h('button', { class: 'round-btn', 'aria-label': 'Urgent', style: 'width:38px;height:38px;font-size:16px;margin-right:6px', onclick: () => openSheet({ type: 'urgent', choreId: x.chore.id }) }, '🚨'),
         h('button', { class: 'pill-btn', onclick: () => openSheet({ type: 'didit', choreId: x.chore.id }) }, 'Fait…'));
     })));
 }
@@ -1088,7 +1090,7 @@ function choreSheet(s) {
     ui.sheet = null;
     commit();
   };
-  const freqLabels = { daily: 'Chaque jour', perWeek: 'X fois par semaine', days: 'Jours précis', everyNWeeks: 'Toutes les N semaines', monthly: 'Tous les N mois', sameAsAfter: 'Enchaînée (mêmes jours qu’une autre)' };
+  const freqLabels = { daily: 'Chaque jour', perWeek: 'X fois par semaine', days: 'Jours précis', everyNWeeks: 'Toutes les N semaines', monthly: 'Tous les N mois', monthDay: 'Chaque mois à date fixe', everyNDays: 'Tous les N jours', yearly: 'Une fois par an', onDemand: 'À la demande', sameAsAfter: 'Enchaînée (mêmes jours qu’une autre)' };
   const modeHelp = {
     fixed: 'Toujours la même personne. Jamais transférée, sauf en cas de pause.',
     preferred: 'Cette personne passe en priorité. Si sa journée est trop chargée, la tâche va à l’autre.',
@@ -1124,6 +1126,19 @@ function choreSheet(s) {
       h('div', { class: 'field' }, h('label', null, 'Tous les N mois'), h('input', { type: 'number', min: 1, max: 12, value: d.monthInterval, onchange: (e) => { d.monthInterval = Math.max(1, Number(e.target.value) || 1); } })),
       h('div', { class: 'field' }, h('label', null, 'Mois renforcés : 2 fois dans le mois'),
         chips(E.MONTHS.map((t, i) => [i + 1, t]), (m) => d.peakMonths.includes(m), (m) => { d.peakMonths = toggleIn(d.peakMonths, m); rerender(); }))) : null,
+    d.freq === 'monthDay' ? h('div', { class: 'field' }, h('label', null, 'Le … du mois'),
+      h('input', { type: 'number', min: 1, max: 28, value: d.monthDay || 1, onchange: (e) => { d.monthDay = Math.min(28, Math.max(1, Number(e.target.value) || 1)); } })) : null,
+    d.freq === 'everyNDays' ? h('div', { class: 'field' }, h('label', null, 'Tous les … jours'),
+      h('input', { type: 'number', min: 2, max: 14, value: d.dayInterval || 2, onchange: (e) => { d.dayInterval = Math.min(14, Math.max(2, Number(e.target.value) || 2)); } })) : null,
+    d.freq === 'onDemand' ? h('div', { class: 'small muted', style: 'margin-bottom:14px' }, 'Jamais planifiée toute seule. Dans Tâches > Suivi, touche « Planifier » quand il faut la faire.') : null,
+    d.freq === 'yearly' ? h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('div', { class: 'field', style: 'flex:1;margin:0' }, h('label', null, 'Jour'),
+        h('input', { type: 'number', min: 1, max: 31, value: Number((d.yearDate || '09-01').slice(3)), onchange: (e) => {
+          const dd = Math.min(31, Math.max(1, Number(e.target.value) || 1));
+          d.yearDate = `${(d.yearDate || '09-01').slice(0, 2)}-${String(dd).padStart(2, '0')}`; } })),
+      h('div', { class: 'field', style: 'flex:2;margin:0' }, h('label', null, 'Mois'),
+        h('select', { onchange: (e) => { d.yearDate = `${String(Number(e.target.value)).padStart(2, '0')}-${(d.yearDate || '09-01').slice(3)}`; } },
+          E.MONTHS_LONG.map((t, i) => h('option', { value: i + 1, selected: Number((d.yearDate || '09-01').slice(0, 2)) === i + 1 ? true : null }, t))))) : null,
     ['days', 'everyNWeeks', 'monthly'].includes(d.freq) ? h('div', { class: 'field' }, h('label', null, d.freq === 'monthly' ? 'Le 1er… du mois' : 'Jours'), dayChips) : null,
     h('div', { class: 'field' }, h('label', null, d.freq === 'sameAsAfter' ? 'Les mêmes jours que' : 'Après la tâche (même jour)'),
       h('select', { onchange: (e) => { d.afterId = e.target.value || null; rerender(); } },
@@ -1738,14 +1753,14 @@ function urgentSheet(s) {
   const ok = !!chosen || !!s.title.trim();
   const create = () => {
     if (!ok) return;
-    const t = E.addUrgent(state, { choreId: chosen?.id || null, title: s.title, date: s.date, who: s.who });
+    const t = E.addUrgent(state, { choreId: chosen?.id || null, title: s.title, date: s.date, who: s.who, urgent: !s.plain });
     ui.sheet = null;
     commit();
     const to = (t.sharedIds || []).length ? 'pour vous deux' : `pour ${label(t.memberId)}`;
-    toast(`Urgence ajoutée ${to}`);
+    toast(`${s.plain ? 'Tâche planifiée' : 'Urgence ajoutée'} ${to}`);
   };
   const q = s.query.trim().toLowerCase();
-  return sheetFrame('Urgence', h('div', { class: 'stack' },
+  return sheetFrame(s.plain ? 'Planifier' : 'Urgence', h('div', { class: 'stack' },
     h('div', { class: 'card' },
       h('div', { class: 'small muted bold', style: 'margin-bottom:8px' }, 'QUOI ?'),
       chosen
@@ -1770,7 +1785,7 @@ function urgentSheet(s) {
         m ? chip(s.who === m.id, 'Moi', () => { s.who = m.id; }) : null,
         p ? chip(s.who === p.id, p.name, () => { s.who = p.id; }) : null,
         chip(s.who === 'both', 'À deux', () => { s.who = 'both'; }))),
-    h('button', { class: 'primary-btn', style: ok ? 'background:var(--red)' : 'opacity:.5', onclick: create }, '🚨  Ajouter l’urgence'),
+    h('button', { class: 'primary-btn', style: ok ? (s.plain ? '' : 'background:var(--red)') : 'opacity:.5', onclick: create }, s.plain ? '📅  Planifier' : '🚨  Ajouter l’urgence'),
     h('div', { class: 'tiny muted center' }, 'Une fois faite, elle compte comme la dernière fois : le rythme de la tâche repart de là.')));
 }
 
@@ -1910,7 +1925,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 32 · météo';
+const APP_VERSION = 'version 37 · bains';
 
 applyTheme();
 const params = new URLSearchParams(location.search);
