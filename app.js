@@ -413,7 +413,7 @@ function toggleTask(id) {
   t.doneAt = t.done ? new Date().toISOString() : null;
   t.doneBy = t.done ? (me()?.id || null) : null;
   // une urgence faite compte comme la dernière fois : le rythme repart de là
-  if (t.done && t.urgent && state.chores.some((c) => c.id === t.choreId)) saveLastDone(t.choreId, t.date, t.doneBy);
+  if (t.done && (t.urgent || t.planned) && state.chores.some((c) => c.id === t.choreId)) saveLastDone(t.choreId, t.date, t.doneBy);
   if (navigator.vibrate) navigator.vibrate(10);
   commit();
 }
@@ -1716,6 +1716,74 @@ function periodSheet(s) {
     h('button', { class: 'primary-btn', onclick: save }, 'Valider')), { done: save, doneLabel: 'OK' });
 }
 
+// ============ Toutes les tâches ============
+
+function choreHistory(choreId) {
+  const list = Object.values(state.planned).filter((t) => t.done && t.choreId === choreId && !t.moved)
+    .map((t) => ({ date: t.doneAt ? new Date(t.doneAt) : E.parseDay(t.date), who: t.doneBy || t.memberId }));
+  const log = state.doneLogs?.[choreId];
+  if (log) list.push({ date: new Date(log.date), who: log.memberId });
+  const seen = new Set();
+  return list.sort((a, b) => b.date - a.date).filter((x) => { const k = E.dayKey(x.date); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+}
+
+function doToday(c) {
+  const today = E.dayKey(new Date());
+  const t = E.addUrgent(state, { choreId: c.id, date: today, who: 'auto', urgent: false });
+  commit();
+  toast(`${c.title} : aujourd’hui pour ${(t.sharedIds || []).length ? 'vous deux' : (t.memberId === me()?.id ? 'toi' : member(t.memberId)?.name || '')}`);
+}
+
+function renderAll() {
+  ui.allFilter ??= 'all';
+  ui.allQuery ??= '';
+  ui.allOpen ??= null;
+  const today = E.dayKey(new Date());
+  const tr = Object.fromEntries(E.tracking(state).map((x) => [x.chore.id, x]));
+  const q = ui.allQuery.trim().toLowerCase();
+  const future = Object.values(state.planned).filter((t) => !t.done && !t.moved && !t.skipped && t.date >= today);
+  const nextOf = (id) => future.filter((t) => t.choreId === id).sort((a, b) => a.date.localeCompare(b.date))[0];
+  let list = state.chores.filter((c) => c.active && c.freq !== 'sameAsAfter');
+  if (q) list = list.filter((c) => c.title.toLowerCase().includes(q));
+  if (ui.allFilter === 'demand') list = list.filter((c) => c.freq === 'onDemand');
+  if (ui.allFilter === 'late') list = list.filter((c) => (tr[c.id]?.level ?? 0) === 2);
+  list.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+  const f = (k, text) => h('button', { class: `chip${ui.allFilter === k ? ' on' : ''}`, onclick: () => { ui.allFilter = k; render(); } }, text);
+  const ago = (n) => (n === 0 ? 'aujourd’hui' : n === 1 ? 'hier' : `il y a ${n} jours`);
+  return h('div', { class: 'screen' },
+    h('div', { class: 'title1', style: 'margin:8px 4px 12px' }, 'Toutes les tâches'),
+    h('div', { class: 'field', style: 'margin:0 0 10px' }, h('input', { placeholder: 'Chercher une tâche', value: ui.allQuery,
+      oninput: (e) => { ui.allQuery = e.target.value; render(); const el = document.querySelector('.screen .field input'); el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); } })),
+    h('div', { style: 'margin-bottom:12px' }, f('all', 'Toutes'), f('late', 'En retard'), f('demand', 'À la demande')),
+    list.length ? null : h('div', { class: 'card muted center' }, 'Aucune tâche.'),
+    h('div', { class: 'card', style: 'padding:6px 14px' }, list.map((c) => {
+      const x = tr[c.id];
+      const nx = nextOf(c.id);
+      const isToday = nx?.date === today;
+      const late = x?.level === 2;
+      const open = ui.allOpen === c.id;
+      return h('div', { style: 'border-bottom:1px solid var(--line);padding:10px 0' },
+        h('div', { class: 'row' },
+          h('button', { class: 'row grow', style: 'text-align:left;gap:10px', onclick: () => { ui.allOpen = open ? null : c.id; render(); } },
+            h('span', { style: 'font-size:24px' }, c.icon),
+            h('div', { class: 'grow' },
+              h('div', { class: 'bold' }, c.title),
+              h('div', { class: 'tiny muted' }, E.frequencyText(c)),
+              h('div', { class: 'tiny', style: late ? 'color:var(--red);font-weight:700' : 'color:var(--muted)' },
+                x?.last ? `Faite ${ago(x.daysSince)}${x.last.memberId ? ` · ${member(x.last.memberId)?.name || ''}` : ''}` : 'Jamais indiquée'),
+              nx && !isToday ? h('div', { class: 'tiny muted' }, `Prévue ${fr(E.parseDay(nx.date), { weekday: 'long', day: 'numeric' })}`) : null)),
+          isToday
+            ? h('span', { class: 'tiny bold', style: 'color:var(--green);white-space:nowrap' }, '✓ Prévue aujourd’hui')
+            : h('button', { class: 'pill-btn', style: 'white-space:nowrap', onclick: () => doToday(c) }, 'À faire')),
+        open ? h('div', { style: 'margin:8px 0 0 34px' },
+          h('div', { class: 'tiny muted bold' }, 'DERNIÈRES FOIS'),
+          (() => { const hst = choreHistory(c.id); return hst.length
+            ? hst.map((y) => h('div', { class: 'small', style: 'margin-top:3px' }, `${cap(fr(y.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${y.who ? ` · ${member(y.who)?.name || ''}` : ''}`))
+            : h('div', { class: 'small muted', style: 'margin-top:3px' }, 'Pas encore d’historique.'); })(),
+          h('button', { class: 'ghost-btn', style: 'margin-top:8px', onclick: () => openSheet({ type: 'didit', choreId: c.id }) }, 'Indiquer une date passée')) : null);
+    })));
+}
+
 // ============ Urgences ============
 
 function makeUrgent(t) {
@@ -1895,7 +1963,7 @@ function loginScreen() {
 
 // ============ Rendu général ============
 
-const TABS = [['home', '🏠', 'Accueil'], ['planning', '📅', 'Planning'], ['tasks', '✅', 'Tâches'], ['settings', '⚙️', 'Réglages']];
+const TABS = [['home', '🏠', 'Accueil'], ['planning', '📅', 'Planning'], ['all', '📋', 'Toutes'], ['tasks', '✅', 'Tâches'], ['settings', '⚙️', 'Réglages']];
 
 function render() {
   const root = document.getElementById('root');
@@ -1909,6 +1977,7 @@ function render() {
   let screen;
   if (ui.tab === 'planning') screen = renderPlanning();
   else if (ui.tab === 'tasks') screen = renderTasks();
+  else if (ui.tab === 'all') screen = renderAll();
   else if (ui.tab === 'settings') screen = renderSettings();
   else screen = renderHome();
   root.replaceChildren(
@@ -1925,7 +1994,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 37 · bains';
+const APP_VERSION = 'version 38 · toutes les tâches';
 
 applyTheme();
 const params = new URLSearchParams(location.search);
