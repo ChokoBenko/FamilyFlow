@@ -1,5 +1,6 @@
 import * as E from './engine.js';
 import { Sync } from './sync.js';
+import { VAPID_PUBLIC_KEY } from './push-key.js';
 
 // ============ Stockage local ============
 
@@ -654,6 +655,8 @@ function renderSettings() {
       oneOff.map((c) => commitmentRow(c)),
       h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: () => { const k = E.dayKey(new Date()); openSheet({ type: 'commitment', draft: { id: E.uid(), title: 'Absent', kind: 'other', memberIds: [], weekdays: [], start: 0, end: 1440, rotationWeeks: [], oneOffStart: k, oneOffEnd: k, isNew: true } }); } }, '+ Ajouter une absence'),
       h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Absent : aucune tâche ces jours-là.')),
+
+    card('Notifications', notifBlock()),
 
     card('Missions d’Emma',
       h('div', { class: 'small muted', style: 'margin-bottom:8px' }, `Récompense : ${state.reward?.text || ''} · ${state.reward?.goal || 20} ⭐ · ${E.starsSince(state)} ⭐ gagnées`),
@@ -1732,6 +1735,70 @@ function periodSheet(s) {
     h('button', { class: 'primary-btn', onclick: save }, 'Valider')), { done: save, doneLabel: 'OK' });
 }
 
+// ============ Notifications ============
+
+const PUSH_END = 'ff-push-endpoint';
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function enablePush() {
+  const m = me();
+  if (!m) return toast('Choisis d’abord qui tu es');
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Notifications refusées. Réglages iPhone > Notifications > FamilyFlow.'); render(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    const json = sub.toJSON();
+    state.push ??= {};
+    state.push[m.id] = [...(state.push[m.id] || []).filter((x) => x.endpoint !== json.endpoint), { endpoint: json.endpoint, keys: json.keys, at: Date.now() }];
+    state.pushGone = (state.pushGone || []).filter((x) => x !== json.endpoint);
+    localStorage.setItem(PUSH_END, json.endpoint);
+    commit();
+    toast('Notifications activées sur cet iPhone');
+  } catch (e) {
+    toast('Impossible d’activer les notifications ici');
+  }
+}
+
+async function disablePush() {
+  const end = localStorage.getItem(PUSH_END);
+  try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); await sub?.unsubscribe(); } catch {}
+  if (end) {
+    for (const mid of Object.keys(state.push || {})) state.push[mid] = state.push[mid].filter((x) => x.endpoint !== end);
+    (state.pushGone ??= []).push(end);
+  }
+  localStorage.removeItem(PUSH_END);
+  commit();
+  toast('Notifications coupées sur cet iPhone');
+}
+
+function notifBlock() {
+  const m = me();
+  if (!pushSupported()) {
+    return h('div', { class: 'small muted' }, isStandalone()
+      ? 'Cet appareil ne gère pas les notifications. Il faut iOS 16.4 ou plus récent.'
+      : 'Ouvre FamilyFlow depuis son icône sur l’écran d’accueil pour activer les notifications.');
+  }
+  const end = localStorage.getItem(PUSH_END);
+  const on = !!end && Notification.permission === 'granted' && (state.push?.[m?.id] || []).some((x) => x.endpoint === end);
+  const prefs = (state.pushPrefs ??= {})[m?.id] ??= {};
+  return h('div', null,
+    h('div', { class: 'small muted', style: 'margin-bottom:10px' }, on ? '✅ Activées sur cet iPhone.' : 'Reçois tes rappels sur cet iPhone, même app fermée.'),
+    on ? Object.entries(E.PUSH_KINDS).map(([k, x]) => h('div', { class: 'switch' }, h('span', null, x.label),
+      h('input', { type: 'checkbox', checked: prefs[k] !== false, onchange: (e) => { state.pushPrefs[m.id] = { ...prefs, [k]: e.target.checked }; commit(); } }))) : null,
+    on ? h('button', { class: 'ghost-btn', style: 'margin-top:10px', onclick: disablePush }, 'Couper sur cet iPhone')
+      : h('button', { class: 'primary-btn', onclick: enablePush }, '🔔  Activer les notifications'),
+    h('div', { class: 'tiny muted', style: 'margin-top:8px' }, 'Envoyées par GitHub à heures fixes, parfois avec quelques minutes de retard.'));
+}
+
 // ============ Missions d'Emma ============
 
 const emmaMember = () => {
@@ -2137,7 +2204,7 @@ function render() {
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 41 · missions d’Emma';
+const APP_VERSION = 'version 42 · notifications';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

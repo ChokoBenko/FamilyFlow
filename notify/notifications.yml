@@ -1,0 +1,35 @@
+# FamilyFlow : rappels sur les iPhone.
+# GitHub lance ce script à heures fixes (heure de Paris, été comme hiver).
+name: Notifications FamilyFlow
+
+on:
+  schedule:
+    # 5 h, 6 h, 16 h, 17 h, 18 h et 19 h UTC = 7 h, 18 h, 19 h, 20 h à Paris selon la saison
+    - cron: '0 5,6,16,17,18,19 * * *'
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'test, morning, evening, eve ou sunday (auto = selon l heure)'
+        default: 'test'
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Installer
+        working-directory: notify
+        run: npm install --no-audit --no-fund
+      - name: Envoyer
+        working-directory: notify
+        env:
+          TZ: Europe/Paris
+          KIND: ${{ github.event.inputs.kind || 'auto' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_PUBLIC_KEY: BCh__omeeY0m4snH9Ui148xXeXnp1XsLqrigmo0m3I8kJ4AEhqi6QPcTR0hHf_L3ygGnBpg3-xP-05mz6m9_kwI
+        run: node notify.mjs

@@ -1,0 +1,55 @@
+FAMILYFLOW · METTRE EN PLACE LES NOTIFICATIONS (15 minutes, une seule fois)
+
+Ce qu'il te faut :
+ - le fichier CLE-NOTIFICATIONS-SECRETE.txt (envoyé à part, pas dans le zip)
+ - ton compte Firebase et ton compte GitHub
+
+1. METTRE À JOUR LE SITE
+   Copie le contenu du zip dans le dossier du dépôt (le dossier "notify" compris).
+   GitHub Desktop : Commit to main, puis Push origin.
+
+2. RÉCUPÉRER LA CLÉ FIREBASE
+   console.firebase.google.com > projet familyflow-e54ae
+   ⚙️ (en haut à gauche) > Paramètres du projet > onglet "Comptes de service"
+   Bouton "Générer une nouvelle clé privée" > "Générer la clé"
+   Un fichier .json se télécharge. Ouvre-le avec TextEdit et copie TOUT le texte.
+
+3. METTRE LES DEUX SECRETS DANS GITHUB
+   github.com > ton dépôt FamilyFlow > Settings > Secrets and variables > Actions
+   Bouton "New repository secret" :
+     Name : FIREBASE_SERVICE_ACCOUNT    Secret : tout le texte du fichier .json
+   Encore "New repository secret" :
+     Name : VAPID_PRIVATE_KEY           Secret : la clé du fichier CLE-NOTIFICATIONS-SECRETE.txt
+   Ensuite, supprime le fichier .json et le fichier de clé de ton Mac.
+
+4. CRÉER LE PLANIFICATEUR
+   github.com > ton dépôt > bouton "Add file" > "Create new file"
+   Nom du fichier, tape exactement :  .github/workflows/notifications.yml
+   Colle tout le contenu du fichier notify/notifications.yml
+   Bouton vert "Commit changes..." > "Commit changes"
+   IMPORTANT : dans GitHub Desktop, fais ensuite "Fetch origin" puis "Pull origin",
+   pour récupérer ce fichier avant ta prochaine mise à jour.
+
+5. ACTIVER SUR LES IPHONE
+   Ouvre FamilyFlow depuis son icône sur l'écran d'accueil (pas dans Safari).
+   Réglages > Notifications > "Activer les notifications" > Autoriser.
+   Florence fait pareil sur son iPhone.
+
+6. TESTER
+   github.com > ton dépôt > onglet Actions > "Notifications FamilyFlow"
+   Bouton "Run workflow" > laisse "test" > "Run workflow".
+   Une minute plus tard, chacun reçoit "Les notifications marchent".
+   Si l'étape est rouge, clique dessus : le message dit ce qui manque.
+
+LES RAPPELS (heure de Paris, chacun peut les couper dans Réglages)
+   7 h      Tes tâches du jour, urgences en premier, demandes d'échange
+   18 h     Le dimanche : le bilan de la semaine
+   19 h     Ce qu'il te reste, seulement s'il reste quelque chose
+   20 h     Demain, à ne pas oublier : tâches rares et sac de la nounou
+   Rien n'est envoyé quand il n'y a rien à dire.
+
+BON À SAVOIR
+   GitHub peut avoir 5 à 20 minutes de retard sur l'heure prévue.
+   Si le dépôt ne reçoit aucune mise à jour pendant 60 jours, GitHub met le
+   planificateur en pause et t'envoie un e-mail : un clic sur "Enable workflow"
+   dans l'onglet Actions le relance.

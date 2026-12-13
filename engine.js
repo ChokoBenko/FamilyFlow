@@ -564,6 +564,19 @@ export function merge(local, remote) {
   for (const k of base.missionUndone || []) delete base.missionLog[k];
   base.missions ??= other.missions;
   base.reward ??= other.reward;
+  // abonnements aux notifications : union par appareil, sauf ceux désactivés
+  const gone = new Set([...(base.pushGone || []), ...(other.pushGone || [])]);
+  base.pushGone = [...gone];
+  const push = {};
+  for (const src of [other.push || {}, base.push || {}]) {
+    for (const [mid, list] of Object.entries(src)) {
+      const byEnd = new Map((push[mid] || []).map((x) => [x.endpoint, x]));
+      for (const x of list) if (!gone.has(x.endpoint)) byEnd.set(x.endpoint, x);
+      push[mid] = [...byEnd.values()];
+    }
+  }
+  base.push = push;
+  base.pushPrefs = { ...(other.pushPrefs || {}), ...(base.pushPrefs || {}) };
   base.weatherPlace ??= other.weatherPlace;
   for (const [k, v] of Object.entries(other.thanks || {})) if (v.seen && base.thanks[k]) base.thanks[k].seen = true;
   base.updatedAt = Math.max(local.updatedAt || 0, remote.updatedAt || 0);
@@ -1298,4 +1311,72 @@ export function starsSince(state) {
     if (date >= since) n += byId[id]?.stars || 1;
   }
   return n;
+}
+
+// ---------- Notifications (texte, utilisé par le script d'envoi) ----------
+
+export const PUSH_KINDS = {
+  morning: { label: 'Le matin : mes tâches du jour', hour: 7 },
+  evening: { label: 'À 19 h : ce qu’il me reste', hour: 19 },
+  eve: { label: 'À 20 h : à ne pas oublier demain', hour: 20 },
+  sunday: { label: 'Dimanche à 18 h : le bilan', hour: 18 },
+};
+
+const listTitles = (tasks, n = 4) => {
+  const t = tasks.map((x) => `${x.icon} ${x.title}`);
+  return t.length > n ? `${t.slice(0, n).join(', ')} et ${t.length - n} autres` : t.join(', ');
+};
+
+/** Tâches rares (pas du quotidien) : celles qu'on oublie. */
+function isRare(state, t) {
+  const c = state.chores.find((x) => x.id === t.choreId);
+  if (!c) return true;
+  if (c.id === 'sac-nounou') return true;
+  if (['everyNWeeks', 'monthly', 'monthDay', 'yearly'].includes(c.freq)) return true;
+  if (c.freq === 'perWeek') return (c.times || 1) <= 1;
+  if (c.freq === 'days') return (c.days || []).length <= 2;
+  return false;
+}
+
+/**
+ * Notification à envoyer à un membre, ou null s'il n'y a rien d'utile à dire.
+ * kind : morning, evening, eve, sunday.
+ */
+export function notificationFor(state, memberId, kind, now = new Date()) {
+  const k = dayKey(now);
+  planIfNeeded(state, startOfWeek(now));
+  const mine = (key) => tasksOn(state, key).filter((t) => belongs(t, memberId));
+  if (kind === 'morning') {
+    const list = mine(k).filter((t) => !t.done).sort((a, b) => !!b.urgent - !!a.urgent);
+    const asked = Object.values(state.planned).filter((t) => t.swap && t.swap.to === memberId && !t.swap.answer && !t.done && t.date >= k);
+    if (!list.length && !asked.length) return null;
+    const urgent = list.filter((t) => t.urgent).length;
+    return {
+      title: `☀️ ${list.length} tâche${list.length > 1 ? 's' : ''} aujourd’hui${urgent ? ` dont ${urgent} urgente${urgent > 1 ? 's' : ''}` : ''}`,
+      body: [list.length ? listTitles(list) : '', asked.length ? `🔄 ${asked.length} demande${asked.length > 1 ? 's' : ''} d’échange en attente` : ''].filter(Boolean).join('\n'),
+    };
+  }
+  if (kind === 'evening') {
+    const left = mine(k).filter((t) => !t.done);
+    if (!left.length) return null;
+    return { title: `🌙 Il te reste ${left.length} tâche${left.length > 1 ? 's' : ''}`, body: listTitles(left) };
+  }
+  if (kind === 'eve') {
+    const tk = dayKey(addDays(now, 1));
+    planIfNeeded(state, startOfWeek(addDays(now, 1)));
+    const rare = mine(tk).filter((t) => isRare(state, t));
+    if (!rare.length) return null;
+    return { title: '📌 Demain, à ne pas oublier', body: listTitles(rare, 5) };
+  }
+  if (kind === 'sunday') {
+    if (now.getDay() !== 0) return null;
+    const ws = startOfWeek(now);
+    const week = tasksInWeek(state, ws);
+    const done = week.filter((t) => t.done).length;
+    const nextWs = addDays(ws, 7);
+    planIfNeeded(state, nextWs);
+    const next = tasksInWeek(state, nextWs).filter((t) => belongs(t, memberId)).length;
+    return { title: '📊 Le bilan de la semaine est prêt', body: `${done} tâches faites sur ${week.length}. La semaine prochaine : ${next} pour toi.` };
+  }
+  return null;
 }

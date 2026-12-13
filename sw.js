@@ -1,6 +1,6 @@
 // Garde l'app disponible hors connexion. Réseau d'abord, pour recevoir les mises à jour.
-const CACHE = 'familyflow-v41';
-const FILES = ['./', './index.html', './styles.css', './app.js', './engine.js', './sync.js', './config.js',
+const CACHE = 'familyflow-v42';
+const FILES = ['./', './index.html', './styles.css', './app.js', './engine.js', './sync.js', './config.js', './push-key.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -36,4 +36,22 @@ self.addEventListener('fetch', (e) => {
       })
       .catch(() => caches.match(e.request, { ignoreSearch: true })),
   );
+});
+
+// ---------- Notifications ----------
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'FamilyFlow', body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'FamilyFlow', {
+    body: d.body || '', tag: d.tag, icon: './icons/icon-192.png', badge: './icons/icon-192.png', data: { url: d.url || './' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (all.length) return all[0].focus();
+    return self.clients.openWindow(e.notification.data?.url || './');
+  })());
 });
