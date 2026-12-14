@@ -79,13 +79,32 @@ function commitSilent() {
 }
 
 let pendingRender = false;
-function receiveRemote(remote, { replace = false } = {}) {
+/** Le foyer fusionné diffère-t-il de celui reçu (hors date) ? */
+const stable = (v) => (Array.isArray(v) ? `[${v.map(stable).join(',')}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  : JSON.stringify(v ?? null));
+let pushBacks = [];
+function changedFrom(a, b) {
+  try {
+    if (stable({ ...a, updatedAt: 0 }) === stable({ ...b, updatedAt: 0 })) return false;
+  } catch { return false; }
+  // garde-fou : pas plus de 3 renvois par minute
+  const now = Date.now();
+  pushBacks = pushBacks.filter((t) => now - t < 60000);
+  if (pushBacks.length >= 3) return false;
+  pushBacks.push(now);
+  return true;
+}
+
+function receiveRemote(remote, { replace = false, fromPush = false } = {}) {
   if (replace) {
     state = remote;
     if (!me()) ui.sheet = { type: 'whoami' };
     toast('Foyer rejoint 🎉');
   } else {
     state = E.merge(state, remote);
+    // Cet appareil avait des choses que l'autre n'a pas encore (ex. un menu) : on les renvoie
+    if (!fromPush && changedFrom(state, remote)) commitSilent();
   }
   withoutWork(state);
   if (withBaths()) { commit(); return; }
@@ -2248,7 +2267,7 @@ WIDE_MQ.addEventListener?.('change', () => render());
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 44 · menus synchronisés';
+const APP_VERSION = 'version 45 · synchro fiable';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

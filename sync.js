@@ -3,6 +3,7 @@
 // Toutes les données du foyer tiennent dans un seul document : foyers/<code du foyer>.
 
 import { FIREBASE_CONFIG } from './config.js';
+import { merge } from './engine.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2';
 // Un seul foyer par projet Firebase : il est lié aux comptes, pas à l'iPhone.
@@ -93,11 +94,26 @@ function connect() {
     ? 'Ce compte n’a pas accès au foyer (voir les règles Firestore).' : err.message));
 }
 
+/**
+ * Envoi sans rien écraser : on relit le foyer en ligne, on fusionne avec celui de l'appareil,
+ * puis on écrit le résultat d'un seul coup (transaction). Ce que l'autre iPhone vient d'envoyer est gardé.
+ */
 async function push(local) {
   if (!ref || !local) return;
   try {
-    lastPushed = local.updatedAt;
-    await fb.setDoc(ref, { state: JSON.stringify(local), updatedAt: local.updatedAt });
+    let merged = local;
+    await fb.runTransaction(fb.db, async (tx) => {
+      const snap = await tx.get(ref);
+      merged = local;
+      if (snap.exists()) {
+        try { merged = merge(local, JSON.parse(snap.data().state)); } catch { merged = local; }
+      }
+      merged.updatedAt = Math.max(Date.now(), (snap.exists() && snap.data().updatedAt) || 0) + 1;
+      lastPushed = merged.updatedAt;
+      tx.set(ref, { state: JSON.stringify(merged), updatedAt: merged.updatedAt });
+    });
+    // l'appareil récupère aussi ce que l'autre avait envoyé
+    if (merged !== local) onRemote(merged, { replace: false, fromPush: true });
   } catch (err) {
     setStatus(false, 'Envoi impossible', err.message);
   }
