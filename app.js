@@ -695,7 +695,7 @@ function renderSettings() {
       h('div', { class: 'small muted', style: 'margin-bottom:10px' }, 'Refaites le choix des tâches à la Tinder, chacun sur son iPhone.'),
       h('button', { class: 'ghost-btn', onclick: () => {
         if (!confirm('Recommencer le choix des préférences pour vous deux ?')) return;
-        state.prefs = {}; state.prefsDone = {}; state.prefsApplied = false; ui.skipVote = false; ui.voteStack = [];
+        state.prefs = {}; state.prefsDone = {}; state.prefsApplied = false; state.voteRound = (state.voteRound || 0) + 1; ui.skipVote = false; ui.voteStack = [];
         commit();
       } }, '💞  Refaire le choix des tâches'),
       h('button', { class: 'ghost-btn', style: 'margin-top:8px', onclick: () => openSheet({ type: 'dues' }) }, '📅  Prochaines échéances')),
@@ -2267,7 +2267,7 @@ WIDE_MQ.addEventListener?.('change', () => render());
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 45 · synchro fiable';
+const APP_VERSION = 'version 46 · refaire le vote';
 
 applyTheme();
 const params = new URLSearchParams(location.search);

@@ -553,10 +553,20 @@ export function merge(local, remote) {
     if (!base.doneLogs[k] || base.doneLogs[k].date < log.date) base.doneLogs[k] = log;
   }
   // Préférences "à la Tinder" : on garde les choix de chacun, des deux côtés
-  base.prefs = { ...(other.prefs || {}), ...(base.prefs || {}) };
-  for (const [m, votes] of Object.entries(other.prefs || {})) base.prefs[m] = { ...votes, ...(base.prefs[m] || {}) };
-  base.prefsDone = { ...(other.prefsDone || {}), ...(base.prefsDone || {}) };
-  base.prefsApplied = !!(base.prefsApplied || other.prefsApplied);
+  // Un nouveau tour de vote (« Refaire le choix ») remplace l'ancien sur tous les appareils
+  const rb = base.voteRound || 0;
+  const ro = other.voteRound || 0;
+  if (ro > rb) {
+    base.voteRound = ro;
+    base.prefs = structuredClone(other.prefs || {});
+    base.prefsDone = { ...(other.prefsDone || {}) };
+    base.prefsApplied = !!other.prefsApplied;
+  } else if (ro === rb) {
+    base.prefs = { ...(other.prefs || {}), ...(base.prefs || {}) };
+    for (const [m, votes] of Object.entries(other.prefs || {})) base.prefs[m] = { ...votes, ...(base.prefs[m] || {}) };
+    base.prefsDone = { ...(other.prefsDone || {}), ...(base.prefsDone || {}) };
+    base.prefsApplied = !!(base.prefsApplied || other.prefsApplied);
+  }
   base.duesDone = !!(base.duesDone || other.duesDone);
   const pids = new Set((base.periods || []).map((p) => p.id));
   base.periodsGone = [...new Set([...(base.periodsGone || []), ...(other.periodsGone || [])])];
