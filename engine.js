@@ -546,6 +546,9 @@ export function merge(local, remote) {
   }
   for (const id of Object.keys(base.deletedNotes)) delete base.notes[id];
   for (const [k, v] of Object.entries(other.meals || {})) if (!(k in base.meals)) base.meals[k] = v;
+  // Menus et ingrédients : pour chaque case, la saisie la plus récente gagne, sur n'importe quel appareil
+  mergeStamped(base, other, 'meals', 'mealStamp');
+  mergeStamped(base, other, 'dishes', 'dishStamp');
   for (const [k, log] of Object.entries(other.doneLogs || {})) {
     if (!base.doneLogs[k] || base.doneLogs[k].date < log.date) base.doneLogs[k] = log;
   }
@@ -558,7 +561,7 @@ export function merge(local, remote) {
   const pids = new Set((base.periods || []).map((p) => p.id));
   base.periodsGone = [...new Set([...(base.periodsGone || []), ...(other.periodsGone || [])])];
   base.periods = [...(base.periods || []), ...(other.periods || []).filter((p) => !pids.has(p.id))].filter((p) => !base.periodsGone.includes(p.id));
-  base.dishes = { ...(other.dishes || {}), ...(base.dishes || {}) };
+  for (const [k, v] of Object.entries(other.dishes || {})) if (!(k in (base.dishes ??= {})) && !(base.dishStamp || {})[k]) base.dishes[k] = v;
   base.thanks = { ...(other.thanks || {}), ...(base.thanks || {}) };
   base.missionLog = { ...(other.missionLog || {}), ...(base.missionLog || {}) };
   for (const k of base.missionUndone || []) delete base.missionLog[k];
@@ -1379,4 +1382,25 @@ export function notificationFor(state, memberId, kind, now = new Date()) {
     return { title: '📊 Le bilan de la semaine est prêt', body: `${done} tâches faites sur ${week.length}. La semaine prochaine : ${next} pour toi.` };
   }
   return null;
+}
+
+/** Fusion case par case : chaque clé garde la valeur de la saisie la plus récente (effacement compris). */
+function mergeStamped(base, other, field, stampField) {
+  base[field] ??= {};
+  const a = base[stampField] || {};
+  const b = other[stampField] || {};
+  const stamps = { ...a };
+  for (const [k, t] of Object.entries(b)) {
+    if (t > (a[k] || 0)) {
+      stamps[k] = t;
+      if (other[field] && k in other[field]) base[field][k] = other[field][k];
+      else delete base[field][k];
+    }
+  }
+  base[stampField] = stamps;
+}
+
+/** Note l'heure d'une saisie (menus, ingrédients) pour la fusion entre appareils. */
+export function stamp(state, stampField, key) {
+  (state[stampField] ??= {})[key] = Date.now();
 }

@@ -969,8 +969,10 @@ function menusSheet(s) {
   const setMeal = (key, value) => {
     const v = value.trim();
     if (v) state.meals[key] = v; else delete state.meals[key];
+    E.stamp(state, 'mealStamp', key);
     const limit = E.dayKey(E.addDays(new Date(), -90));
     for (const k of Object.keys(state.meals)) if (k < limit) delete state.meals[k];
+    for (const k of Object.keys(state.mealStamp || {})) if (k < limit) delete state.mealStamp[k];
     commitSilent();
   };
   return sheetFrame('Menus', h('div', { class: 'stack' },
@@ -1013,6 +1015,7 @@ function dishSheet(s) {
     state.dishes ??= {};
     if (items.length) state.dishes[dishKey(s.name)] = { name: s.name.trim(), items };
     else delete state.dishes[dishKey(s.name)];
+    E.stamp(state, 'dishStamp', dishKey(s.name));
     commitSilent();
     toast(items.length ? 'Ingrédients enregistrés' : 'Ingrédients effacés');
     back();
@@ -2245,7 +2248,7 @@ WIDE_MQ.addEventListener?.('change', () => render());
 
 // ============ Démarrage ============
 
-const APP_VERSION = 'version 43 · iPad et Mac';
+const APP_VERSION = 'version 44 · menus synchronisés';
 
 applyTheme();
 const params = new URLSearchParams(location.search);
